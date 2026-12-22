@@ -19,6 +19,14 @@ async function initDb() {
 
   await pool.query(schemaSql);
 
+  await pool.query(`
+    ALTER TABLE matches ADD COLUMN IF NOT EXISTS first_innings_runs INTEGER;
+    ALTER TABLE matches ADD COLUMN IF NOT EXISTS first_innings_wickets INTEGER;
+    ALTER TABLE matches ADD COLUMN IF NOT EXISTS target INTEGER;
+    ALTER TABLE matches ADD COLUMN IF NOT EXISTS result TEXT;
+    ALTER TABLE matches ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+  `);
+
   await pool.query(
     `INSERT INTO matches (id, team_a, team_b, status, current_innings, current_over, total_runs, wickets, legal_balls, last_seq)
      VALUES ($1, $2, $3, $4, 1, 1, 0, 0, 0, 0)

@@ -16,7 +16,12 @@ CREATE TABLE IF NOT EXISTS matches (
   total_runs INTEGER NOT NULL DEFAULT 0,
   wickets INTEGER NOT NULL DEFAULT 0,
   legal_balls INTEGER NOT NULL DEFAULT 0,
-  last_seq INTEGER NOT NULL DEFAULT 0
+  last_seq INTEGER NOT NULL DEFAULT 0,
+  first_innings_runs INTEGER,
+  first_innings_wickets INTEGER,
+  target INTEGER,
+  result TEXT,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE TABLE IF NOT EXISTS balls (
