@@ -6,11 +6,35 @@ const cors = require('cors');
 const { pool, initDb } = require('./db');
 const authRoutes = require('./routes/auth');
 const matchRoutes = require('./routes/matches');
+const predictionRoutes = require('./routes/predictions');
+const chatRoutes = require('./routes/chat');
 const { attachWsHub, closeWsHub } = require('./services/wsHub');
-const { startSimulator, stopSimulator } = require('./services/simulator');
+const {
+  startSimulator,
+  stopSimulator,
+  setOnOverComplete,
+  setOnInningsEnd,
+} = require('./services/simulator');
+const {
+  settleOverPredictions,
+  voidOpenPredictions,
+} = require('./services/predictions');
 
 const app = express();
 const PORT = process.env.PORT || 4000;
+
+function parseTrustProxy(raw, nodeEnv) {
+  if (raw === undefined || raw.trim() === '') {
+    return nodeEnv === 'production' ? 1 : false;
+  }
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === 'false' || normalized === '0') return false;
+  const hops = Number(normalized);
+  if (Number.isInteger(hops) && hops > 0) return hops;
+  return false;
+}
+
+app.set('trust proxy', parseTrustProxy(process.env.TRUST_PROXY, process.env.NODE_ENV));
 
 app.use(cors());
 app.use(express.json());
@@ -21,6 +45,8 @@ app.get('/api/health', (req, res) => {
 
 app.use('/api/auth', authRoutes);
 app.use('/api/matches', matchRoutes);
+app.use('/api/matches', predictionRoutes);
+app.use('/api/matches', chatRoutes);
 
 const server = http.createServer(app);
 attachWsHub(server);
@@ -46,6 +72,8 @@ async function start() {
   try {
     await initDb();
     console.log('Database initialized and seeded');
+    setOnOverComplete(settleOverPredictions);
+    setOnInningsEnd(voidOpenPredictions);
     server.listen(PORT, () => {
       console.log(`Server listening on port ${PORT}`);
       startSimulator();

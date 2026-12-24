@@ -1,0 +1,162 @@
+/**
+ * In-memory sliding-window rate limiter for chat messages.
+ * Note: Targets single-instance demo deployments; multi-instance hosting should use Redis.
+ */
+
+function parseEnvInt(name, fallback, { min = 0 } = {}) {
+  const raw = process.env[name];
+  if (raw === undefined || raw.trim() === '') return fallback;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed < min) return fallback;
+  return Math.floor(parsed);
+}
+
+const COOLDOWN_MS = parseEnvInt('CHAT_COOLDOWN_MS', 3000, { min: 0 });
+const USER_MAX = parseEnvInt('CHAT_RATE_MAX_PER_USER', 10, { min: 1 });
+const USER_WINDOW_MS = parseEnvInt('CHAT_RATE_WINDOW_MS', 60000, { min: 1000 });
+const IP_MAX = parseEnvInt('CHAT_RATE_MAX_PER_IP', 60, { min: 1 });
+const IP_WINDOW_MS = 60000;
+const DUPLICATE_WINDOW_MS = 15000;
+const PRUNE_INTERVAL_MS = 60000;
+
+const userTimestamps = new Map();
+const ipTimestamps = new Map();
+const userRecentMessages = new Map();
+
+function pruneTimestamps(list, cutoff) {
+  let idx = 0;
+  while (idx < list.length && list[idx] <= cutoff) {
+    idx++;
+  }
+  return idx > 0 ? list.slice(idx) : list;
+}
+
+function pruneMessages(list, cutoff) {
+  let idx = 0;
+  while (idx < list.length && list[idx].ts <= cutoff) {
+    idx++;
+  }
+  return idx > 0 ? list.slice(idx) : list;
+}
+
+function normalizeMessage(msg) {
+  return String(msg || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+}
+
+function checkChatRateLimit({ userId, ip, message, now = Date.now() }) {
+  const userKey = typeof userId === 'string' ? userId.trim() : '';
+  if (!userKey) {
+    const err = new Error('userId is required');
+    err.status = 400;
+    throw err;
+  }
+  const ipKey = typeof ip === 'string' && ip.trim() ? ip.trim() : 'unknown';
+  const normalizedMsg = normalizeMessage(message);
+
+  // 1. Per-user cooldown & sliding window
+  const recentUser = pruneTimestamps(
+    userTimestamps.get(userKey) || [],
+    now - USER_WINDOW_MS
+  );
+  if (COOLDOWN_MS > 0 && recentUser.length > 0) {
+    const msSinceLast = now - recentUser[recentUser.length - 1];
+    if (msSinceLast < COOLDOWN_MS) {
+      const retryAfterSec = Math.max(1, Math.ceil((COOLDOWN_MS - msSinceLast) / 1000));
+      return {
+        allowed: false,
+        retryAfterSec,
+        reason: `Slow down! Wait ${retryAfterSec}s before sending another message.`,
+      };
+    }
+  }
+
+  if (recentUser.length >= USER_MAX) {
+    const oldestInWindow = recentUser[0];
+    const retryAfterSec = Math.max(
+      1,
+      Math.ceil((oldestInWindow + USER_WINDOW_MS - now) / 1000)
+    );
+    return {
+      allowed: false,
+      retryAfterSec,
+      reason: `Rate limit reached (${USER_MAX} messages per minute). Try again in ${retryAfterSec}s.`,
+    };
+  }
+
+  // 2. Per-IP sliding window
+  const recentIp = pruneTimestamps(ipTimestamps.get(ipKey) || [], now - IP_WINDOW_MS);
+  if (recentIp.length >= IP_MAX) {
+    const oldestInWindow = recentIp[0];
+    const retryAfterSec = Math.max(
+      1,
+      Math.ceil((oldestInWindow + IP_WINDOW_MS - now) / 1000)
+    );
+    return {
+      allowed: false,
+      retryAfterSec,
+      reason: `Too many messages from this network. Try again in ${retryAfterSec}s.`,
+    };
+  }
+
+  // 3. Multi-message duplicate spam check
+  const recentMsgs = pruneMessages(
+    userRecentMessages.get(userKey) || [],
+    now - DUPLICATE_WINDOW_MS
+  );
+  if (normalizedMsg) {
+    const duplicate = recentMsgs.find((entry) => entry.text === normalizedMsg);
+    if (duplicate) {
+      const retryAfterSec = Math.max(
+        1,
+        Math.ceil((duplicate.ts + DUPLICATE_WINDOW_MS - now) / 1000)
+      );
+      return {
+        allowed: false,
+        retryAfterSec,
+        reason: 'Duplicate message detected. Please avoid repeating the same message.',
+      };
+    }
+  }
+
+  // Record accepted timestamp & message only after all checks pass
+  recentUser.push(now);
+  recentIp.push(now);
+  userTimestamps.set(userKey, recentUser);
+  ipTimestamps.set(ipKey, recentIp);
+  if (normalizedMsg) {
+    recentMsgs.push({ text: normalizedMsg, ts: now });
+    userRecentMessages.set(userKey, recentMsgs);
+  }
+
+  return { allowed: true };
+}
+
+function pruneAll(now = Date.now()) {
+  for (const [key, list] of userTimestamps.entries()) {
+    const pruned = pruneTimestamps(list, now - USER_WINDOW_MS);
+    if (pruned.length === 0) userTimestamps.delete(key);
+    else userTimestamps.set(key, pruned);
+  }
+  for (const [key, list] of ipTimestamps.entries()) {
+    const pruned = pruneTimestamps(list, now - IP_WINDOW_MS);
+    if (pruned.length === 0) ipTimestamps.delete(key);
+    else ipTimestamps.set(key, pruned);
+  }
+  for (const [key, list] of userRecentMessages.entries()) {
+    const pruned = pruneMessages(list, now - DUPLICATE_WINDOW_MS);
+    if (pruned.length === 0) userRecentMessages.delete(key);
+    else userRecentMessages.set(key, pruned);
+  }
+}
+
+const pruneTimer = setInterval(() => pruneAll(), PRUNE_INTERVAL_MS);
+if (typeof pruneTimer.unref === 'function') {
+  pruneTimer.unref();
+}
+
+module.exports = {
+  checkChatRateLimit,
+};

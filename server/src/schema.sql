@@ -21,6 +21,10 @@ CREATE TABLE IF NOT EXISTS matches (
   first_innings_wickets INTEGER,
   target INTEGER,
   result TEXT,
+  striker_idx INTEGER NOT NULL DEFAULT 0,
+  non_striker_idx INTEGER NOT NULL DEFAULT 1,
+  current_bowler_idx INTEGER NOT NULL DEFAULT 0,
+  prev_bowler_idx INTEGER DEFAULT NULL,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -42,20 +46,40 @@ CREATE TABLE IF NOT EXISTS balls (
 );
 
 CREATE TABLE IF NOT EXISTS predictions (
-  id SERIAL PRIMARY KEY,
+  id BIGSERIAL PRIMARY KEY,
   match_id TEXT NOT NULL REFERENCES matches(id) ON DELETE CASCADE,
-  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  innings INTEGER NOT NULL,
-  over_num INTEGER NOT NULL,
-  bucket TEXT NOT NULL,
+  innings INTEGER NOT NULL CHECK (innings IN (1, 2)),
+  over_num INTEGER NOT NULL CHECK (over_num >= 1 AND over_num <= 20),
+  user_id TEXT NOT NULL,
+  display_name TEXT NOT NULL,
+  question_type TEXT NOT NULL DEFAULT 'runs' CHECK (question_type = 'runs'),
+  choice TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'won', 'partial', 'lost', 'void')),
   points_awarded INTEGER NOT NULL DEFAULT 0,
-  UNIQUE (match_id, user_id, innings, over_num)
+  actual_runs INTEGER,
+  actual_wicket BOOLEAN,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  resolved_at TIMESTAMPTZ,
+  CONSTRAINT predictions_match_innings_over_user_key UNIQUE (match_id, innings, over_num, user_id)
 );
 
+CREATE INDEX IF NOT EXISTS idx_predictions_match_lookup
+  ON predictions (match_id, innings, over_num, status);
+
+CREATE INDEX IF NOT EXISTS idx_predictions_match_user
+  ON predictions (match_id, user_id);
+
 CREATE TABLE IF NOT EXISTS chat_messages (
-  id SERIAL PRIMARY KEY,
+  id BIGSERIAL PRIMARY KEY,
   match_id TEXT NOT NULL REFERENCES matches(id) ON DELETE CASCADE,
-  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  text TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  display_name TEXT NOT NULL,
+  message TEXT NOT NULL,
+  moderation_status TEXT NOT NULL DEFAULT 'approved' CHECK (moderation_status IN ('approved', 'blocked')),
+  moderation_reason TEXT,
+  moderation_source TEXT NOT NULL DEFAULT 'heuristic',
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+CREATE INDEX IF NOT EXISTS idx_chat_messages_match_id_desc
+  ON chat_messages (match_id, id DESC);

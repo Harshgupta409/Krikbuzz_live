@@ -3,6 +3,7 @@ const { broadcastToMatch } = require('./wsHub');
 
 const MAX_OVERS = 20;
 const MAX_WICKETS = 10;
+const MAX_OVERS_PER_BOWLER = 4;
 const AUTO_RESET_DELAY_MS = 15000;
 const SIM_TICK_MS = Number(process.env.SIM_TICK_MS) || 4000;
 
@@ -71,9 +72,14 @@ let running = false;
 let tickTimer = null;
 let resetTimer = null;
 let onOverCompleteCallback = null;
+let onInningsEndCallback = null;
 
 function setOnOverComplete(fn) {
   onOverCompleteCallback = typeof fn === 'function' ? fn : null;
+}
+
+function setOnInningsEnd(fn) {
+  onInningsEndCallback = typeof fn === 'function' ? fn : null;
 }
 
 function pickOutcome() {
@@ -128,6 +134,96 @@ function scheduleAutoReset(matchId) {
 }
 
 /**
+ * Selects the next bowler avoiding consecutive overs, respecting MAX_OVERS_PER_BOWLER,
+ * and preventing end-of-innings deadlocks.
+ */
+function pickNextBowler(oversLeft, prevBowlerIdx, remainingOvers) {
+  const eligible = [];
+  for (let i = 0; i < oversLeft.length; i++) {
+    if (i !== prevBowlerIdx && oversLeft[i] > 0) {
+      eligible.push(i);
+    }
+  }
+
+  const afterPick = remainingOvers - 1;
+  const maxChosenAfter = Math.floor(afterPick / 2);
+  const maxOtherAfter = Math.ceil(afterPick / 2);
+
+  const safeCandidates = eligible.filter((i) => {
+    const leftAfter = oversLeft[i] - 1;
+    if (leftAfter > maxChosenAfter) return false;
+    for (let j = 0; j < oversLeft.length; j++) {
+      if (j !== i && oversLeft[j] > maxOtherAfter) {
+        return false;
+      }
+    }
+    return true;
+  });
+
+  const poolCandidates = safeCandidates.length > 0 ? safeCandidates : eligible;
+  return poolCandidates[Math.floor(Math.random() * poolCandidates.length)];
+}
+
+/**
+ * Computes next striker and non-striker indices after a delivery.
+ */
+function computeStrikeRotation(
+  strikerIdx,
+  nonStrikerIdx,
+  outcome,
+  newWickets,
+  isOverFinished
+) {
+  let nextStrikerIdx = strikerIdx;
+  let nextNonStrikerIdx = nonStrikerIdx;
+
+  // Step 1 — Wicket replacement
+  if (outcome.isWicket && newWickets < MAX_WICKETS) {
+    nextStrikerIdx = newWickets + 1;
+  }
+
+  // Step 2 — Odd runs off the bat (wides/no-balls do not swap strike)
+  if (outcome.extraType === null && outcome.runs % 2 === 1) {
+    [nextStrikerIdx, nextNonStrikerIdx] = [nextNonStrikerIdx, nextStrikerIdx];
+  }
+
+  // Step 3 — End of over
+  if (isOverFinished) {
+    [nextStrikerIdx, nextNonStrikerIdx] = [nextNonStrikerIdx, nextStrikerIdx];
+  }
+
+  return { nextStrikerIdx, nextNonStrikerIdx };
+}
+
+async function computeNextBowlerForOver(
+  client,
+  matchId,
+  innings,
+  lineup,
+  currentBowlerIdx,
+  remainingOvers
+) {
+  const bowlerOversRes = await client.query(
+    `SELECT bowler, COUNT(DISTINCT over_num)::int AS overs_bowled
+     FROM balls
+     WHERE match_id = $1 AND innings = $2
+     GROUP BY bowler`,
+    [matchId, innings]
+  );
+
+  const counts = new Map();
+  for (const row of bowlerOversRes.rows) {
+    counts.set(row.bowler, row.overs_bowled);
+  }
+
+  const oversLeft = lineup.bowlers.map((name) =>
+    Math.max(0, MAX_OVERS_PER_BOWLER - (counts.get(name) || 0))
+  );
+
+  return pickNextBowler(oversLeft, currentBowlerIdx, remainingOvers);
+}
+
+/**
  * Bowls one simulated delivery for matchId inside a serialized row-locked transaction.
  */
 async function playNextBall(matchId = 'demo', { allowPaused = false } = {}) {
@@ -135,6 +231,7 @@ async function playNextBall(matchId = 'demo', { allowPaused = false } = {}) {
   let committedMatch = null;
   let committedBall = null;
   let overCompletedInfo = null;
+  let inningsEndedMidOverInfo = null;
 
   try {
     await client.query('BEGIN');
@@ -174,12 +271,12 @@ async function playNextBall(matchId = 'demo', { allowPaused = false } = {}) {
       : (prevLegalBalls % 6) + 1;
 
     const lineup = LINEUPS[innings] || LINEUPS[1];
-    const strikerIdx = Math.min(
-      (match.wickets + (prevLegalBalls % 2)) % lineup.batsmen.length,
-      lineup.batsmen.length - 1
-    );
+    const strikerIdx = match.striker_idx;
+    const nonStrikerIdx = match.non_striker_idx;
     const batsman = lineup.batsmen[strikerIdx];
-    const bowler = lineup.bowlers[(overNum - 1) % lineup.bowlers.length];
+
+    const currentBowlerIdx = match.current_bowler_idx;
+    const bowler = lineup.bowlers[currentBowlerIdx];
     const commentary = buildCommentary(outcome, batsman, bowler);
 
     const seq = match.last_seq + 1;
@@ -211,6 +308,17 @@ async function playNextBall(matchId = 'demo', { allowPaused = false } = {}) {
     const newWickets = match.wickets + (outcome.isWicket ? 1 : 0);
     const isOverFinished = outcome.isLegal && newLegalBalls > 0 && newLegalBalls % 6 === 0;
 
+    let { nextStrikerIdx, nextNonStrikerIdx } = computeStrikeRotation(
+      strikerIdx,
+      nonStrikerIdx,
+      outcome,
+      newWickets,
+      isOverFinished
+    );
+
+    let nextBowlerIdx = currentBowlerIdx;
+    let nextPrevBowlerIdx = match.prev_bowler_idx;
+
     let nextStatus = match.status;
     let nextInnings = innings;
     let nextOver = isOverFinished ? Math.min(overNum + 1, MAX_OVERS) : overNum;
@@ -222,8 +330,10 @@ async function playNextBall(matchId = 'demo', { allowPaused = false } = {}) {
     let target = match.target;
     let result = match.result;
 
+    let inningsEnded = false;
+
     if (innings === 1) {
-      const inningsEnded = newWickets >= MAX_WICKETS || newLegalBalls >= MAX_OVERS * 6;
+      inningsEnded = newWickets >= MAX_WICKETS || newLegalBalls >= MAX_OVERS * 6;
       if (inningsEnded) {
         firstInningsRuns = newTotalRuns;
         firstInningsWickets = newWickets;
@@ -233,10 +343,24 @@ async function playNextBall(matchId = 'demo', { allowPaused = false } = {}) {
         nextRuns = 0;
         nextWickets = 0;
         nextLegalBalls = 0;
+        nextStrikerIdx = 0;
+        nextNonStrikerIdx = 1;
+        nextBowlerIdx = 0;
+        nextPrevBowlerIdx = null;
+      } else if (isOverFinished) {
+        nextBowlerIdx = await computeNextBowlerForOver(
+          client,
+          matchId,
+          innings,
+          lineup,
+          currentBowlerIdx,
+          MAX_OVERS - overNum
+        );
+        nextPrevBowlerIdx = currentBowlerIdx;
       }
     } else {
       const chased = match.target !== null && newTotalRuns >= match.target;
-      const inningsEnded = chased || newWickets >= MAX_WICKETS || newLegalBalls >= MAX_OVERS * 6;
+      inningsEnded = chased || newWickets >= MAX_WICKETS || newLegalBalls >= MAX_OVERS * 6;
       if (inningsEnded) {
         nextStatus = 'completed';
         if (chased) {
@@ -248,6 +372,16 @@ async function playNextBall(matchId = 'demo', { allowPaused = false } = {}) {
         } else {
           result = 'Match completed';
         }
+      } else if (isOverFinished) {
+        nextBowlerIdx = await computeNextBowlerForOver(
+          client,
+          matchId,
+          innings,
+          lineup,
+          currentBowlerIdx,
+          MAX_OVERS - overNum
+        );
+        nextPrevBowlerIdx = currentBowlerIdx;
       }
     }
 
@@ -264,6 +398,10 @@ async function playNextBall(matchId = 'demo', { allowPaused = false } = {}) {
            first_innings_wickets = $10,
            target = $11,
            result = $12,
+           striker_idx = $13,
+           non_striker_idx = $14,
+           current_bowler_idx = $15,
+           prev_bowler_idx = $16,
            updated_at = NOW()
        WHERE id = $1
        RETURNING *`,
@@ -280,6 +418,10 @@ async function playNextBall(matchId = 'demo', { allowPaused = false } = {}) {
         firstInningsWickets,
         target,
         result,
+        nextStrikerIdx,
+        nextNonStrikerIdx,
+        nextBowlerIdx,
+        nextPrevBowlerIdx,
       ]
     );
     committedMatch = updatedMatchRes.rows[0];
@@ -290,6 +432,12 @@ async function playNextBall(matchId = 'demo', { allowPaused = false } = {}) {
       overCompletedInfo = {
         match: committedMatch,
         ball: committedBall,
+        innings,
+        overNum,
+      };
+    } else if (inningsEnded) {
+      inningsEndedMidOverInfo = {
+        match: committedMatch,
         innings,
         overNum,
       };
@@ -316,6 +464,14 @@ async function playNextBall(matchId = 'demo', { allowPaused = false } = {}) {
       await onOverCompleteCallback(overCompletedInfo);
     } catch (err) {
       console.error('onOverComplete hook error:', err);
+    }
+  }
+
+  if (inningsEndedMidOverInfo && onInningsEndCallback) {
+    try {
+      await onInningsEndCallback(inningsEndedMidOverInfo);
+    } catch (err) {
+      console.error('onInningsEnd hook error:', err);
     }
   }
 
@@ -380,6 +536,8 @@ async function resetMatch(matchId = 'demo') {
     }
 
     await client.query('DELETE FROM balls WHERE match_id = $1', [matchId]);
+    await client.query('DELETE FROM predictions WHERE match_id = $1', [matchId]);
+    await client.query('DELETE FROM chat_messages WHERE match_id = $1', [matchId]);
 
     const updateRes = await client.query(
       `UPDATE matches
@@ -394,6 +552,10 @@ async function resetMatch(matchId = 'demo') {
            first_innings_wickets = NULL,
            target = NULL,
            result = NULL,
+           striker_idx = 0,
+           non_striker_idx = 1,
+           current_bowler_idx = 0,
+           prev_bowler_idx = NULL,
            updated_at = NOW()
        WHERE id = $1
        RETURNING *`,
@@ -462,4 +624,7 @@ module.exports = {
   resumeMatch,
   resetMatch,
   setOnOverComplete,
+  setOnInningsEnd,
+  pickNextBowler,
+  computeStrikeRotation,
 };
