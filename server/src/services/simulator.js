@@ -1,5 +1,6 @@
 const { pool } = require('../db');
 const { broadcastToMatch } = require('./wsHub');
+const { enhanceBallCommentaryAsync } = require('./commentary');
 
 const MAX_OVERS = 20;
 const MAX_WICKETS = 10;
@@ -459,6 +460,13 @@ async function playNextBall(matchId = 'demo', { allowPaused = false } = {}) {
     ball: committedBall,
   });
 
+  enhanceBallCommentaryAsync({
+    match: committedMatch,
+    ball: committedBall,
+    innings: committedBall.innings,
+    overNum: committedBall.over_num,
+  }).catch((err) => console.error('Async commentary error:', err));
+
   if (overCompletedInfo && onOverCompleteCallback) {
     try {
       await onOverCompleteCallback(overCompletedInfo);
@@ -627,4 +635,6 @@ module.exports = {
   setOnInningsEnd,
   pickNextBowler,
   computeStrikeRotation,
+  LINEUPS,
+  MAX_OVERS,
 };

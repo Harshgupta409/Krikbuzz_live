@@ -19,9 +19,17 @@ const IP_WINDOW_MS = 60000;
 const DUPLICATE_WINDOW_MS = 15000;
 const PRUNE_INTERVAL_MS = 60000;
 
+const ASK_COOLDOWN_MS = parseEnvInt('ASK_COOLDOWN_MS', 2000, { min: 0 });
+const ASK_USER_MAX = parseEnvInt('ASK_RATE_MAX_PER_USER', 12, { min: 1 });
+const ASK_USER_WINDOW_MS = parseEnvInt('ASK_RATE_WINDOW_MS', 60000, { min: 1000 });
+const ASK_IP_MAX = parseEnvInt('ASK_RATE_MAX_PER_IP', 40, { min: 1 });
+const ASK_IP_WINDOW_MS = 60000;
+
 const userTimestamps = new Map();
 const ipTimestamps = new Map();
 const userRecentMessages = new Map();
+const askUserTimestamps = new Map();
+const askIpTimestamps = new Map();
 
 function pruneTimestamps(list, cutoff) {
   let idx = 0;
@@ -150,6 +158,76 @@ function pruneAll(now = Date.now()) {
     if (pruned.length === 0) userRecentMessages.delete(key);
     else userRecentMessages.set(key, pruned);
   }
+  for (const [key, list] of askUserTimestamps.entries()) {
+    const pruned = pruneTimestamps(list, now - ASK_USER_WINDOW_MS);
+    if (pruned.length === 0) askUserTimestamps.delete(key);
+    else askUserTimestamps.set(key, pruned);
+  }
+  for (const [key, list] of askIpTimestamps.entries()) {
+    const pruned = pruneTimestamps(list, now - ASK_IP_WINDOW_MS);
+    if (pruned.length === 0) askIpTimestamps.delete(key);
+    else askIpTimestamps.set(key, pruned);
+  }
+}
+
+function checkAskRateLimit({ userId, ip, now = Date.now() }) {
+  const userKey = typeof userId === 'string' ? userId.trim() : '';
+  if (!userKey) {
+    const err = new Error('userId is required');
+    err.status = 400;
+    throw err;
+  }
+  const ipKey = typeof ip === 'string' && ip.trim() ? ip.trim() : 'unknown';
+
+  const recentUser = pruneTimestamps(
+    askUserTimestamps.get(userKey) || [],
+    now - ASK_USER_WINDOW_MS
+  );
+  if (ASK_COOLDOWN_MS > 0 && recentUser.length > 0) {
+    const msSinceLast = now - recentUser[recentUser.length - 1];
+    if (msSinceLast < ASK_COOLDOWN_MS) {
+      const retryAfterSec = Math.max(1, Math.ceil((ASK_COOLDOWN_MS - msSinceLast) / 1000));
+      return {
+        allowed: false,
+        retryAfterSec,
+        reason: `Please wait ${retryAfterSec}s before asking another question.`,
+      };
+    }
+  }
+
+  if (recentUser.length >= ASK_USER_MAX) {
+    const oldest = recentUser[0];
+    const retryAfterSec = Math.max(
+      1,
+      Math.ceil((oldest + ASK_USER_WINDOW_MS - now) / 1000)
+    );
+    return {
+      allowed: false,
+      retryAfterSec,
+      reason: `Ask rate limit reached (${ASK_USER_MAX} questions per minute). Try again in ${retryAfterSec}s.`,
+    };
+  }
+
+  const recentIp = pruneTimestamps(askIpTimestamps.get(ipKey) || [], now - ASK_IP_WINDOW_MS);
+  if (recentIp.length >= ASK_IP_MAX) {
+    const oldest = recentIp[0];
+    const retryAfterSec = Math.max(
+      1,
+      Math.ceil((oldest + ASK_IP_WINDOW_MS - now) / 1000)
+    );
+    return {
+      allowed: false,
+      retryAfterSec,
+      reason: `Too many questions from this network. Try again in ${retryAfterSec}s.`,
+    };
+  }
+
+  recentUser.push(now);
+  recentIp.push(now);
+  askUserTimestamps.set(userKey, recentUser);
+  askIpTimestamps.set(ipKey, recentIp);
+
+  return { allowed: true };
 }
 
 const pruneTimer = setInterval(() => pruneAll(), PRUNE_INTERVAL_MS);
@@ -159,4 +237,5 @@ if (typeof pruneTimer.unref === 'function') {
 
 module.exports = {
   checkChatRateLimit,
+  checkAskRateLimit,
 };
