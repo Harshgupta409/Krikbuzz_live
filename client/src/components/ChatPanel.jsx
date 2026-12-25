@@ -7,6 +7,7 @@ export default function ChatPanel({
   displayName,
   onDisplayNameChange,
   messages,
+  isOffline,
 }) {
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
@@ -15,7 +16,7 @@ export default function ChatPanel({
   async function handleSend(e) {
     e.preventDefault();
     const trimmed = text.trim();
-    if (!trimmed || sending) return;
+    if (!trimmed || sending || isOffline) return;
     setError('');
     setSending(true);
 
@@ -31,7 +32,10 @@ export default function ChatPanel({
       });
       const data = await res.json();
       if (!res.ok) {
-        setError(data.error || 'Message could not be sent');
+        const retryMsg = data.retryAfterSec
+          ? ` (Retry in ${data.retryAfterSec}s)`
+          : '';
+        setError((data.error || 'Message could not be sent') + retryMsg);
         return;
       }
       setText('');
@@ -44,7 +48,7 @@ export default function ChatPanel({
 
   return (
     <div className="flex h-[460px] flex-col rounded-lg border border-slate-800 bg-slate-900/70">
-      <div className="flex items-center justify-between border-b border-slate-800 px-3 py-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 px-3 py-2">
         <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
           Live Fan Chat
         </span>
@@ -55,7 +59,7 @@ export default function ChatPanel({
           onChange={(e) => onDisplayNameChange(e.target.value)}
           aria-label="Display name"
           placeholder="Your name"
-          className="w-36 rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-200 focus:border-emerald-500 focus:outline-none"
+          className="min-h-[38px] w-36 rounded border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-slate-200 focus:border-emerald-500 focus:outline-none"
         />
       </div>
 
@@ -64,7 +68,10 @@ export default function ChatPanel({
           <p className="text-xs text-slate-500">No messages yet. Say hello!</p>
         ) : (
           messages.map((m) => (
-            <div key={m.id} className="rounded bg-slate-950/60 px-2.5 py-1.5 text-xs">
+            <div
+              key={m.id}
+              className="break-words rounded bg-slate-950/60 px-2.5 py-1.5 text-xs"
+            >
               <span className="font-semibold text-emerald-400">
                 {m.display_name}:{' '}
               </span>
@@ -75,23 +82,32 @@ export default function ChatPanel({
       </div>
 
       <form onSubmit={handleSend} className="border-t border-slate-800 p-3">
+        {isOffline && (
+          <p className="mb-2 text-xs text-amber-300">
+            Offline — reconnect to send chat messages.
+          </p>
+        )}
         {error && <p className="mb-2 text-xs text-rose-400">{error}</p>}
-        <div className="flex gap-2">
+        <div className="flex items-center justify-between gap-2">
           <input
             type="text"
             value={text}
             maxLength={280}
+            disabled={isOffline}
             onChange={(e) => setText(e.target.value)}
-            placeholder="Cheer for your team..."
-            className="flex-1 rounded-md border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
+            placeholder={isOffline ? 'Offline...' : 'Cheer for your team...'}
+            className="min-h-[44px] min-w-0 flex-1 rounded-md border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 placeholder-slate-500 focus:border-emerald-500 focus:outline-none disabled:opacity-50"
           />
           <button
             type="submit"
-            disabled={sending || !text.trim()}
-            className="rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-50"
+            disabled={sending || isOffline || !text.trim()}
+            className="min-h-[44px] shrink-0 rounded-md bg-emerald-600 px-4 text-xs font-semibold text-white hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-50"
           >
             Send
           </button>
+        </div>
+        <div className="mt-1 text-right text-[10px] text-slate-500">
+          {text.length}/280
         </div>
       </form>
     </div>

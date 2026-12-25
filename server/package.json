@@ -6,7 +6,9 @@
   "type": "commonjs",
   "scripts": {
     "dev": "nodemon src/index.js",
-    "start": "node src/index.js"
+    "start": "node src/index.js",
+    "test:contract": "node scripts/contractTest.js",
+    "test:ws-load": "node scripts/wsLoadTest.js"
   },
   "keywords": [],
   "author": "",

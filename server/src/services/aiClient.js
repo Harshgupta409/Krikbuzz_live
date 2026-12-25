@@ -1,5 +1,22 @@
 const DEFAULT_AI_TIMEOUT_MS = 4000;
 
+let cachedGeminiKey = '';
+let cachedGeminiClient = null;
+
+function getApiKey(envName) {
+  return (process.env[envName] || '').trim();
+}
+
+function getGeminiClient(apiKey) {
+  if (cachedGeminiClient && cachedGeminiKey === apiKey) {
+    return cachedGeminiClient;
+  }
+  const { GoogleGenAI } = require('@google/genai');
+  cachedGeminiClient = new GoogleGenAI({ apiKey });
+  cachedGeminiKey = apiKey;
+  return cachedGeminiClient;
+}
+
 function resolveTimeoutMs(override) {
   if (typeof override === 'number' && Number.isFinite(override) && override > 0) {
     return override;
@@ -11,19 +28,43 @@ function resolveTimeoutMs(override) {
   return DEFAULT_AI_TIMEOUT_MS;
 }
 
-function selectProvider() {
+function getProviderCandidates() {
   const explicit = (process.env.AI_PROVIDER || '').trim().toLowerCase();
-  const hasOpenAI = Boolean(process.env.OPENAI_API_KEY && process.env.OPENAI_API_KEY.trim());
-  const hasGemini = Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim());
+  const openAiKey = getApiKey('OPENAI_API_KEY');
+  const geminiKey = getApiKey('GEMINI_API_KEY');
 
-  if (explicit === 'openai') return hasOpenAI ? 'openai' : null;
-  if (explicit === 'gemini') return hasGemini ? 'gemini' : null;
-  if (hasOpenAI) return 'openai';
-  if (hasGemini) return 'gemini';
-  return null;
+  const all = [];
+  if (openAiKey) all.push({ provider: 'openai', apiKey: openAiKey });
+  if (geminiKey) all.push({ provider: 'gemini', apiKey: geminiKey });
+
+  if (!explicit) {
+    return all;
+  }
+
+  if (explicit !== 'openai' && explicit !== 'gemini') {
+    console.warn(`Unknown AI_PROVIDER "${explicit}". Expected "openai" or "gemini".`);
+    return [];
+  }
+
+  const primary = all.filter((c) => c.provider === explicit);
+  if (primary.length === 0) {
+    return [];
+  }
+
+  const allowFallback =
+    (process.env.AI_FALLBACK_ENABLED || 'true').trim().toLowerCase() !== 'false';
+  const backup = allowFallback ? all.filter((c) => c.provider !== explicit) : [];
+  return [...primary, ...backup];
 }
 
-async function callOpenAI({ systemPrompt, userPrompt, maxTokens, temperature, timeoutMs }) {
+async function callOpenAI({
+  systemPrompt,
+  userPrompt,
+  maxTokens,
+  temperature,
+  timeoutMs,
+  apiKey,
+}) {
   const model = (process.env.OPENAI_CHAT_MODEL || '').trim() || 'gpt-4o-mini';
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -33,7 +74,7 @@ async function callOpenAI({ systemPrompt, userPrompt, maxTokens, temperature, ti
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${process.env.OPENAI_API_KEY}`,
+        Authorization: `Bearer ${apiKey}`,
       },
       body: JSON.stringify({
         model,
@@ -62,16 +103,23 @@ async function callOpenAI({ systemPrompt, userPrompt, maxTokens, temperature, ti
   }
 }
 
-async function callGemini({ systemPrompt, userPrompt, maxTokens, temperature, timeoutMs }) {
+async function callGemini({
+  systemPrompt,
+  userPrompt,
+  maxTokens,
+  temperature,
+  timeoutMs,
+  apiKey,
+}) {
   const model = (process.env.GEMINI_MODEL || '').trim();
   if (!model) {
     return null;
   }
 
-  const { GoogleGenAI } = require('@google/genai');
-  const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+  const ai = getGeminiClient(apiKey);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let onAbort;
 
   try {
     const apiPromise = ai.models.generateContent({
@@ -84,21 +132,25 @@ async function callGemini({ systemPrompt, userPrompt, maxTokens, temperature, ti
         abortSignal: controller.signal,
       },
     });
+    apiPromise.catch(() => {});
 
     const timeoutPromise = new Promise((_, reject) => {
-      controller.signal.addEventListener('abort', () => {
-        reject(new Error('Gemini request timed out'));
-      });
+      onAbort = () => reject(new Error('Gemini request timed out'));
+      controller.signal.addEventListener('abort', onAbort, { once: true });
     });
 
     const response = await Promise.race([apiPromise, timeoutPromise]);
-    const text = response && typeof response.text === 'string' ? response.text.trim() : '';
+    const text =
+      response && typeof response.text === 'string' ? response.text.trim() : '';
     if (!text) {
       return null;
     }
     return { text, source: 'gemini' };
   } finally {
     clearTimeout(timer);
+    if (onAbort) {
+      controller.signal.removeEventListener('abort', onAbort);
+    }
   }
 }
 
@@ -113,37 +165,43 @@ async function generateText({
   temperature = 0.4,
   timeoutMs,
 }) {
-  const provider = selectProvider();
-  if (!provider) {
+  const candidates = getProviderCandidates();
+  if (candidates.length === 0) {
     return null;
   }
 
   const effectiveTimeout = resolveTimeoutMs(timeoutMs);
 
-  try {
-    if (provider === 'openai') {
-      return await callOpenAI({
-        systemPrompt,
-        userPrompt,
-        maxTokens,
-        temperature,
-        timeoutMs: effectiveTimeout,
-      });
+  for (const { provider, apiKey } of candidates) {
+    try {
+      const result =
+        provider === 'openai'
+          ? await callOpenAI({
+              systemPrompt,
+              userPrompt,
+              maxTokens,
+              temperature,
+              timeoutMs: effectiveTimeout,
+              apiKey,
+            })
+          : await callGemini({
+              systemPrompt,
+              userPrompt,
+              maxTokens,
+              temperature,
+              timeoutMs: effectiveTimeout,
+              apiKey,
+            });
+
+      if (result) {
+        return result;
+      }
+    } catch (err) {
+      console.warn(`AI generateText (${provider}) failed:`, err.message);
     }
-    if (provider === 'gemini') {
-      return await callGemini({
-        systemPrompt,
-        userPrompt,
-        maxTokens,
-        temperature,
-        timeoutMs: effectiveTimeout,
-      });
-    }
-    return null;
-  } catch (err) {
-    console.warn(`AI generateText (${provider}) failed:`, err.message);
-    return null;
   }
+
+  return null;
 }
 
 module.exports = {

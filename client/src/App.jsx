@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   API_BASE,
-  WS_BASE,
+  WS_URL,
   getOrCreateUserId,
   getStoredDisplayName,
+  loadOfflineScorecard,
   saveDisplayName,
+  saveOfflineScorecard,
 } from './config';
 import PredictPanel from './components/PredictPanel';
 import ChatPanel from './components/ChatPanel';
@@ -16,12 +18,20 @@ function formatOvers(legalBalls = 0) {
   return `${Math.floor(legalBalls / 6)}.${legalBalls % 6}`;
 }
 
+function formatCrr(totalRuns = 0, legalBalls = 0) {
+  return legalBalls > 0 ? ((totalRuns * 6) / legalBalls).toFixed(2) : '0.00';
+}
+
 export default function App() {
   const [userId] = useState(() => getOrCreateUserId());
   const [displayName, setDisplayName] = useState(() => getStoredDisplayName());
   const [activeTab, setActiveTab] = useState('predict');
-  const [match, setMatch] = useState(null);
-  const [balls, setBalls] = useState([]);
+  const [isOffline, setIsOffline] = useState(() =>
+    typeof navigator !== 'undefined' ? !navigator.onLine : false
+  );
+  const [cachedAt, setCachedAt] = useState(null);
+  const [match, setMatch] = useState(() => loadOfflineScorecard()?.match || null);
+  const [balls, setBalls] = useState(() => loadOfflineScorecard()?.balls || []);
   const [wsConnected, setWsConnected] = useState(false);
   const [chatMessages, setChatMessages] = useState([]);
   const [predState, setPredState] = useState({
@@ -41,7 +51,29 @@ export default function App() {
     saveDisplayName(name);
   }
 
+  useEffect(() => {
+    const initial = loadOfflineScorecard();
+    if (initial?.updatedAt) {
+      setCachedAt(initial.updatedAt);
+    }
+
+    function handleOnline() {
+      setIsOffline(false);
+    }
+    function handleOffline() {
+      setIsOffline(true);
+      setWsConnected(false);
+    }
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
+
   async function refreshPredictionsAndChat() {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
     try {
       const [pRes, cRes] = await Promise.all([
         fetch(
@@ -58,31 +90,53 @@ export default function App() {
         setChatMessages(cData.messages || []);
       }
     } catch {
-      // ignore transient network errors on initial load
+      // ignore transient network errors
     }
   }
 
   useEffect(() => {
-    refreshPredictionsAndChat();
-  }, [userId]);
+    if (!isOffline) {
+      // Fetch REST scorecard so Service Worker caches it for offline reloads
+      fetch(`${API_BASE}/api/matches/${MATCH_ID}`)
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (data?.match) {
+            setMatch((prev) => prev || data.match);
+            setBalls((prev) => (prev.length > 0 ? prev : data.recentBalls || []));
+            saveOfflineScorecard({
+              match: data.match,
+              balls: data.recentBalls || [],
+            });
+            setCachedAt(Date.now());
+          }
+        })
+        .catch(() => {});
+
+      refreshPredictionsAndChat();
+    }
+  }, [userId, isOffline]);
 
   useEffect(() => {
+    if (isOffline) return undefined;
+
     let ws = null;
     let reconnectTimer = null;
     let closed = false;
 
     function connect() {
-      if (closed) return;
+      if (closed || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+        return;
+      }
       const qs =
         lastSeqRef.current > 0
           ? `matchId=${MATCH_ID}&lastSeq=${lastSeqRef.current}`
           : `matchId=${MATCH_ID}`;
-      ws = new WebSocket(`${WS_BASE}/ws?${qs}`);
+      ws = new WebSocket(`${WS_URL}?${qs}`);
 
       ws.onopen = () => setWsConnected(true);
       ws.onclose = () => {
         setWsConnected(false);
-        if (!closed) {
+        if (!closed && (typeof navigator === 'undefined' || navigator.onLine)) {
           reconnectTimer = setTimeout(connect, 2000);
         }
       };
@@ -98,18 +152,24 @@ export default function App() {
         if (msg.type === 'snapshot') {
           setMatch(msg.match);
           const incoming = msg.balls || [];
-          if (msg.reset || lastSeqRef.current === 0) {
-            setBalls(incoming);
-          } else if (incoming.length > 0) {
+          let nextBalls = incoming;
+          if (!msg.reset && lastSeqRef.current > 0 && incoming.length > 0) {
             setBalls((prev) => {
               const seen = new Set(prev.map((b) => b.seq));
               const merged = [...prev];
               for (const b of incoming) {
                 if (!seen.has(b.seq)) merged.push(b);
               }
-              return merged.slice(-60);
+              nextBalls = merged.slice(-60);
+              saveOfflineScorecard({ match: msg.match, balls: nextBalls });
+              return nextBalls;
             });
+          } else {
+            setBalls(incoming);
+            saveOfflineScorecard({ match: msg.match, balls: incoming });
           }
+          setCachedAt(Date.now());
+
           if (incoming.length > 0) {
             lastSeqRef.current = incoming[incoming.length - 1].seq;
           } else {
@@ -126,8 +186,11 @@ export default function App() {
             lastSeqRef.current = Math.max(lastSeqRef.current, msg.ball.seq);
             setBalls((prev) => {
               if (prev.some((b) => b.seq === msg.ball.seq)) return prev;
-              return [...prev, msg.ball].slice(-60);
+              const next = [...prev, msg.ball].slice(-60);
+              saveOfflineScorecard({ match: msg.match, balls: next });
+              return next;
             });
+            setCachedAt(Date.now());
             refreshPredictionsAndChat();
           }
         } else if (msg.type === 'ball_commentary') {
@@ -150,6 +213,7 @@ export default function App() {
           lastSeqRef.current = 0;
           setResolutionBanner(null);
           setResetNonce((n) => n + 1);
+          saveOfflineScorecard({ match: msg.match, balls: [] });
           refreshPredictionsAndChat();
         } else if (msg.type === 'prediction_stats') {
           setPredState((prev) => ({
@@ -184,7 +248,7 @@ export default function App() {
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (ws) ws.close();
     };
-  }, []);
+  }, [isOffline]);
 
   function handlePredictionPlaced(data) {
     setPredState((prev) => ({
@@ -198,46 +262,67 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100">
+    <div className="min-h-screen overflow-x-hidden bg-slate-950 text-slate-100">
       <header className="border-b border-slate-800 bg-slate-900/90 px-4 py-3">
-        <div className="mx-auto flex max-w-6xl items-center justify-between">
-          <div className="flex items-center gap-3">
-            <span className="rounded bg-emerald-500 px-2 py-0.5 text-xs font-bold uppercase tracking-wide text-slate-950">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+            <span className="shrink-0 rounded bg-emerald-500 px-2 py-0.5 text-xs font-bold uppercase tracking-wide text-slate-950">
               Krikbuzz Live
             </span>
-            <span className="text-sm font-semibold text-white">
+            <span className="truncate text-sm font-semibold text-white">
               {match ? `${match.team_a} vs ${match.team_b}` : 'Loading match...'}
             </span>
           </div>
           <span
-            className={`text-xs font-medium ${
-              wsConnected ? 'text-emerald-400' : 'text-amber-400'
+            className={`shrink-0 text-xs font-medium ${
+              isOffline
+                ? 'text-amber-300'
+                : wsConnected
+                ? 'text-emerald-400'
+                : 'text-amber-400'
             }`}
           >
-            {wsConnected ? '● Live WS' : '○ Reconnecting...'}
+            {isOffline ? '● Offline' : wsConnected ? '● Live WS' : '○ Reconnecting'}
           </span>
         </div>
       </header>
 
-      <main className="mx-auto grid max-w-6xl gap-6 p-4 lg:grid-cols-12">
-        <section className="space-y-4 lg:col-span-7">
+      {isOffline && (
+        <div className="border-b border-amber-500/30 bg-amber-950/60 px-4 py-2 text-center text-xs text-amber-200">
+          Offline — showing cached scorecard
+          {cachedAt
+            ? ` (Last updated ${new Date(cachedAt).toLocaleTimeString()})`
+            : ''}
+        </div>
+      )}
+
+      <main className="mx-auto grid max-w-6xl gap-4 p-3 sm:gap-6 sm:p-4 lg:grid-cols-12">
+        <section className="min-w-0 space-y-4 lg:col-span-7">
           {match && (
-            <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-4">
+            <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-3 sm:p-4">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <div>
-                  <div className="text-xs uppercase tracking-wider text-slate-400">
-                    Innings {match.current_innings} · {match.status}
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 text-xs uppercase tracking-wider text-slate-400">
+                    <span>Innings {match.current_innings}</span>
+                    <span>·</span>
+                    <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-semibold text-slate-200">
+                      {match.status}
+                    </span>
+                    <span>·</span>
+                    <span>CRR {formatCrr(match.total_runs, match.legal_balls)}</span>
                   </div>
-                  <div className="mt-1 text-3xl font-bold text-white">
+                  <div className="mt-1 text-2xl font-bold text-white sm:text-3xl">
                     {match.total_runs}/{match.wickets}{' '}
-                    <span className="text-base font-normal text-slate-400">
+                    <span className="text-sm font-normal text-slate-400 sm:text-base">
                       ({formatOvers(match.legal_balls)} ov)
                     </span>
                   </div>
                 </div>
                 {match.target !== null && (
-                  <div className="text-right text-xs text-slate-300">
-                    <div>1st Inn: {match.first_innings_runs}/{match.first_innings_wickets}</div>
+                  <div className="text-left text-xs text-slate-300 sm:text-right">
+                    <div>
+                      1st Inn: {match.first_innings_runs}/{match.first_innings_wickets}
+                    </div>
                     <div className="font-semibold text-amber-300">
                       Target: {match.target}
                     </div>
@@ -252,24 +337,28 @@ export default function App() {
             </div>
           )}
 
-          <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-4">
+          <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-3 sm:p-4">
             <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
               Ball-by-Ball Commentary
             </h2>
-            <div className="mt-3 max-h-[420px] space-y-2 overflow-y-auto pr-1">
+            <div className="mt-3 max-h-[380px] space-y-2 overflow-y-auto pr-1 sm:max-h-[420px]">
               {balls.length === 0 ? (
-                <p className="text-xs text-slate-500">Waiting for next delivery...</p>
+                <p className="text-xs text-slate-500">
+                  {isOffline
+                    ? 'No cached deliveries available offline.'
+                    : 'Waiting for next delivery...'}
+                </p>
               ) : (
                 [...balls].reverse().map((b) => (
                   <div
                     key={b.id || b.seq}
-                    className="flex items-start gap-3 rounded-lg border border-slate-800/80 bg-slate-950/60 p-2.5 text-xs"
+                    className="flex items-start gap-2.5 rounded-lg border border-slate-800/80 bg-slate-950/60 p-2.5 text-xs sm:gap-3"
                   >
                     <span className="shrink-0 rounded bg-slate-800 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-200">
                       {b.over_num}.{b.ball_in_over}
                     </span>
-                    <div className="flex-1">
-                      <p className="leading-relaxed text-slate-200">
+                    <div className="min-w-0 flex-1">
+                      <p className="break-words leading-relaxed text-slate-200">
                         {b.commentary}
                       </p>
                       {b.commentarySource && (
@@ -302,7 +391,7 @@ export default function App() {
           </div>
         </section>
 
-        <section className="space-y-4 lg:col-span-5">
+        <section className="min-w-0 space-y-4 lg:col-span-5">
           <div className="grid grid-cols-3 gap-1 rounded-lg border border-slate-800 bg-slate-900 p-1">
             {[
               { id: 'predict', label: 'Predict' },
@@ -313,7 +402,7 @@ export default function App() {
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
-                className={`rounded-md py-1.5 text-xs font-semibold transition ${
+                className={`min-h-[44px] rounded-md py-2 text-xs font-semibold transition ${
                   activeTab === tab.id
                     ? 'bg-emerald-600 text-white'
                     : 'text-slate-400 hover:text-white'
@@ -332,6 +421,7 @@ export default function App() {
               predState={predState}
               onPredictionPlaced={handlePredictionPlaced}
               resolutionBanner={resolutionBanner}
+              isOffline={isOffline}
             />
           )}
 
@@ -342,6 +432,7 @@ export default function App() {
               displayName={displayName}
               onDisplayNameChange={handleDisplayNameChange}
               messages={chatMessages}
+              isOffline={isOffline}
             />
           )}
 
@@ -350,6 +441,7 @@ export default function App() {
               matchId={MATCH_ID}
               userId={userId}
               resetNonce={resetNonce}
+              isOffline={isOffline}
             />
           )}
         </section>

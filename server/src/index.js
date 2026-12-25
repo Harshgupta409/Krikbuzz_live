@@ -37,7 +37,20 @@ function parseTrustProxy(raw, nodeEnv) {
 
 app.set('trust proxy', parseTrustProxy(process.env.TRUST_PROXY, process.env.NODE_ENV));
 
-app.use(cors());
+function parseCorsOrigins(raw) {
+  if (!raw || !raw.trim()) return true;
+  const list = raw
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return list.length > 0 ? list : true;
+}
+
+app.use(
+  cors({
+    origin: parseCorsOrigins(process.env.CORS_ORIGIN || process.env.CLIENT_ORIGIN),
+  })
+);
 app.use(express.json());
 
 app.get('/api/health', (req, res) => {
@@ -76,7 +89,7 @@ async function start() {
     console.log('Database initialized and seeded');
     setOnOverComplete(settleOverPredictions);
     setOnInningsEnd(voidOpenPredictions);
-    server.listen(PORT, () => {
+    server.listen(PORT, '0.0.0.0', () => {
       console.log(`Server listening on port ${PORT}`);
       startSimulator();
     });

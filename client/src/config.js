@@ -1,10 +1,20 @@
-export const API_BASE =
-  (import.meta.env.VITE_API_URL || 'http://localhost:4000').replace(/\/$/, '');
+const fallbackOrigin =
+  typeof window !== 'undefined' && !import.meta.env.DEV
+    ? window.location.origin
+    : 'http://localhost:4000';
 
-export const WS_BASE = API_BASE.replace(/^http/, 'ws');
+export const API_BASE = (import.meta.env.VITE_API_URL || fallbackOrigin).replace(
+  /\/$/,
+  ''
+);
+
+export const WS_URL = (
+  import.meta.env.VITE_WS_URL || `${API_BASE.replace(/^http/, 'ws')}/ws`
+).replace(/\/$/, '');
 
 const USER_ID_KEY = 'krikbuzz_user_id';
 const DISPLAY_NAME_KEY = 'krikbuzz_display_name';
+const OFFLINE_SCORECARD_KEY = 'krikbuzz_offline_scorecard_v1';
 
 export function getOrCreateUserId() {
   let id = localStorage.getItem(USER_ID_KEY);
@@ -24,4 +34,32 @@ export function getStoredDisplayName() {
 
 export function saveDisplayName(name) {
   localStorage.setItem(DISPLAY_NAME_KEY, name);
+}
+
+export function saveOfflineScorecard({ match, balls }) {
+  if (!match) return;
+  try {
+    localStorage.setItem(
+      OFFLINE_SCORECARD_KEY,
+      JSON.stringify({
+        match,
+        balls: Array.isArray(balls) ? balls.slice(-30) : [],
+        updatedAt: Date.now(),
+      })
+    );
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function loadOfflineScorecard() {
+  try {
+    const raw = localStorage.getItem(OFFLINE_SCORECARD_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || !parsed.match) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
 }

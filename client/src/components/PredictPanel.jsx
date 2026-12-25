@@ -6,34 +6,34 @@ const RUNS_BUCKETS = ['0-5', '6-10', '11-15', '16+'];
 function StatusBadge({ prediction }) {
   if (prediction.status === 'won') {
     return (
-      <span className="rounded bg-emerald-500/20 px-2 py-0.5 text-xs font-medium text-emerald-300">
+      <span className="shrink-0 rounded bg-emerald-500/20 px-2 py-0.5 text-xs font-medium text-emerald-300">
         Won +{prediction.points_awarded}
       </span>
     );
   }
   if (prediction.status === 'partial') {
     return (
-      <span className="rounded bg-amber-500/20 px-2 py-0.5 text-xs font-medium text-amber-300">
+      <span className="shrink-0 rounded bg-amber-500/20 px-2 py-0.5 text-xs font-medium text-amber-300">
         Next bucket +{prediction.points_awarded}
       </span>
     );
   }
   if (prediction.status === 'lost') {
     return (
-      <span className="rounded bg-rose-500/20 px-2 py-0.5 text-xs font-medium text-rose-300">
+      <span className="shrink-0 rounded bg-rose-500/20 px-2 py-0.5 text-xs font-medium text-rose-300">
         Lost
       </span>
     );
   }
   if (prediction.status === 'void') {
     return (
-      <span className="rounded bg-slate-600/40 px-2 py-0.5 text-xs font-medium text-slate-300">
+      <span className="shrink-0 rounded bg-slate-600/40 px-2 py-0.5 text-xs font-medium text-slate-300">
         Void
       </span>
     );
   }
   return (
-    <span className="rounded bg-sky-500/20 px-2 py-0.5 text-xs font-medium text-sky-300">
+    <span className="shrink-0 rounded bg-sky-500/20 px-2 py-0.5 text-xs font-medium text-sky-300">
       Pending
     </span>
   );
@@ -46,6 +46,7 @@ export default function PredictPanel({
   predState,
   onPredictionPlaced,
   resolutionBanner,
+  isOffline,
 }) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -56,7 +57,7 @@ export default function PredictPanel({
   );
 
   async function handlePick(choice) {
-    if (!openOverNum || currentPick || submitting) return;
+    if (!openOverNum || currentPick || submitting || isOffline) return;
     setError('');
     setSubmitting(true);
     try {
@@ -95,7 +96,9 @@ export default function PredictPanel({
             Over {resolutionBanner.overNum} settled: {resolutionBanner.actualRuns} runs
           </div>
           <div className="mt-0.5 text-emerald-300/90">
-            Winning bucket: <span className="font-semibold">{resolutionBanner.runsBucket}</span> (+10 pts)
+            Winning bucket:{' '}
+            <span className="font-semibold">{resolutionBanner.runsBucket}</span>{' '}
+            (+10 pts)
             {resolutionBanner.adjacentBuckets?.length > 0 && (
               <>
                 {' · '}Adjacent:{' '}
@@ -110,7 +113,7 @@ export default function PredictPanel({
       )}
 
       <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-semibold text-white">
             {openOverNum
               ? `Next Over Runs Bucket (Inn ${innings} · Over ${openOverNum})`
@@ -135,14 +138,15 @@ export default function PredictPanel({
           {RUNS_BUCKETS.map((choice) => {
             const st = bucketStats.get(choice) || { count: 0, pct: 0 };
             const isPicked = currentPick?.choice === choice;
-            const disabled = !openOverNum || Boolean(currentPick) || submitting;
+            const disabled =
+              !openOverNum || Boolean(currentPick) || submitting || isOffline;
             return (
               <button
                 key={choice}
                 type="button"
                 disabled={disabled}
                 onClick={() => handlePick(choice)}
-                className={`flex flex-col items-start rounded-lg border px-3 py-2 text-left transition ${
+                className={`flex min-h-[52px] flex-col items-start justify-center rounded-lg border px-3 py-2 text-left transition ${
                   isPicked
                     ? 'border-emerald-400 bg-emerald-500/20 text-white'
                     : disabled
@@ -159,9 +163,12 @@ export default function PredictPanel({
           })}
         </div>
 
-        {error && (
-          <p className="mt-2 text-xs text-rose-400">{error}</p>
+        {isOffline && (
+          <p className="mt-2 text-xs text-amber-300">
+            Offline — reconnect to submit over predictions.
+          </p>
         )}
+        {error && <p className="mt-2 text-xs text-rose-400">{error}</p>}
       </div>
 
       <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3">
@@ -175,15 +182,15 @@ export default function PredictPanel({
             {leaderboard.map((row, idx) => (
               <div
                 key={row.user_id}
-                className="flex items-center justify-between rounded bg-slate-950/60 px-2.5 py-1.5 text-xs"
+                className="flex items-center justify-between gap-2 rounded bg-slate-950/60 px-2.5 py-2 text-xs"
               >
-                <div className="flex items-center gap-2 truncate">
-                  <span className="w-4 text-slate-500">#{idx + 1}</span>
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="w-5 shrink-0 text-slate-500">#{idx + 1}</span>
                   <span className="truncate font-medium text-slate-200">
                     {row.display_name}
                   </span>
                 </div>
-                <div className="flex items-center gap-3 shrink-0">
+                <div className="flex shrink-0 items-center gap-3">
                   <span className="text-[11px] text-slate-400">
                     {row.won}W · {row.partial ?? 0}A / {row.resolved}
                   </span>
@@ -206,9 +213,9 @@ export default function PredictPanel({
             {userPredictions.map((p) => (
               <div
                 key={p.id}
-                className="flex items-center justify-between rounded bg-slate-950/60 px-2.5 py-1.5 text-xs"
+                className="flex items-center justify-between gap-2 rounded bg-slate-950/60 px-2.5 py-2 text-xs"
               >
-                <span className="text-slate-300">
+                <span className="min-w-0 truncate text-slate-300">
                   Inn {p.innings} · Over {p.over_num}:{' '}
                   <strong className="text-white">{p.choice}</strong>
                 </span>
