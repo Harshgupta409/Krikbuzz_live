@@ -33,6 +33,32 @@ function buildDeterministicAnswer(question, stats) {
     return 'That information is not available in the live match record. Ask about the current score, run rates, batters, bowlers, extras, phase splits, wickets, or recent overs.';
   }
 
+  const requestedInnings = /\b(?:2nd|second)\s+innings\b/.test(q)
+    ? 2
+    : /\b(?:1st|first)\s+innings\b/.test(q)
+      ? 1
+      : null;
+  const qNoInnings = q.replace(/\b(?:1st|first|2nd|second)\s+innings\b/g, '').trim();
+
+  const isRunnerUpQuery =
+    !/\b(?:bowl|bowler|bowling|wickets?\s+taken)\b/.test(qNoInnings) &&
+    !/\b(?:2nd|second)\s+(?:over|wicket)s?\b/.test(qNoInnings) &&
+    (/\brunner[\s-]?up\b/.test(qNoInnings) ||
+      /\b(?:second|2nd)\s+(?:highest|top|most|best)\b/.test(qNoInnings));
+
+  if (isRunnerUpQuery) {
+    const targetInnings = requestedInnings || inn;
+    const batters = stats.battingByInnings[targetInnings] || [];
+    if (batters.length < 2) {
+      return `Innings ${targetInnings} does not have a second-highest batter yet.`;
+    }
+    const [first, second] = batters;
+    if (first.runs === second.runs) {
+      return `Innings ${targetInnings} has a tie at the top on ${first.runs} runs between ${first.batsman} (${first.balls}b, SR ${first.strikeRate}) and ${second.batsman} (${second.balls}b, SR ${second.strikeRate}).`;
+    }
+    return `Innings ${targetInnings} second-highest scorer is ${second.batsman} with ${second.runs} runs off ${second.balls} balls (SR ${second.strikeRate}), behind ${first.batsman} (${first.runs}).`;
+  }
+
   if (/\b(top|highest|most runs|leading|best bat|batter|batsman|batting|scorer)\b/.test(q)) {
     const leader = stats.topBatter[inn] || stats.topBatter[1];
     if (!leader) return 'No batting data is recorded yet.';
