@@ -167,8 +167,10 @@ async function moderateMessage(message) {
   }
 
   const trimmed = message.trim();
+  const openAiKey = (process.env.OPENAI_API_KEY || '').trim();
+  const geminiKey = (process.env.GEMINI_API_KEY || '').trim();
 
-  if (process.env.OPENAI_API_KEY) {
+  if (openAiKey) {
     try {
       return await moderateWithOpenAI(trimmed);
     } catch (err) {
@@ -177,7 +179,7 @@ async function moderateMessage(message) {
     }
   }
 
-  if (process.env.GEMINI_API_KEY) {
+  if (geminiKey) {
     try {
       return await moderateWithGemini(trimmed);
     } catch (err) {

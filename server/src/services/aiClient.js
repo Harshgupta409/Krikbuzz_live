@@ -1,4 +1,6 @@
 const DEFAULT_AI_TIMEOUT_MS = 4000;
+const GROQ_BASE_URL = 'https://api.groq.com/openai/v1';
+const DEFAULT_GROQ_MODEL = 'openai/gpt-oss-20b';
 
 let cachedGeminiKey = '';
 let cachedGeminiClient = null;
@@ -30,19 +32,23 @@ function resolveTimeoutMs(override) {
 
 function getProviderCandidates() {
   const explicit = (process.env.AI_PROVIDER || '').trim().toLowerCase();
-  const openAiKey = getApiKey('OPENAI_API_KEY');
+  const groqKey = getApiKey('GROQ_API_KEY');
   const geminiKey = getApiKey('GEMINI_API_KEY');
+  const openAiKey = getApiKey('OPENAI_API_KEY');
 
   const all = [];
-  if (openAiKey) all.push({ provider: 'openai', apiKey: openAiKey });
+  if (groqKey) all.push({ provider: 'groq', apiKey: groqKey, baseURL: GROQ_BASE_URL });
   if (geminiKey) all.push({ provider: 'gemini', apiKey: geminiKey });
+  if (openAiKey) all.push({ provider: 'openai', apiKey: openAiKey });
 
   if (!explicit) {
     return all;
   }
 
-  if (explicit !== 'openai' && explicit !== 'gemini') {
-    console.warn(`Unknown AI_PROVIDER "${explicit}". Expected "openai" or "gemini".`);
+  if (explicit !== 'groq' && explicit !== 'gemini' && explicit !== 'openai') {
+    console.warn(
+      `Unknown AI_PROVIDER "${explicit}". Expected "groq", "gemini", or "openai".`
+    );
     return [];
   }
 
@@ -55,6 +61,83 @@ function getProviderCandidates() {
     (process.env.AI_FALLBACK_ENABLED || 'true').trim().toLowerCase() !== 'false';
   const backup = allowFallback ? all.filter((c) => c.provider !== explicit) : [];
   return [...primary, ...backup];
+}
+
+function buildGroqPayload({
+  systemPrompt,
+  userPrompt,
+  maxTokens = 512,
+  temperature = 0.4,
+  jsonMode = false,
+}) {
+  const model = (process.env.GROQ_MODEL || '').trim() || DEFAULT_GROQ_MODEL;
+  const safeMaxTokens = Math.max(Number(maxTokens) || 512, 512);
+  const safeTemp = temperature === 0 ? 0.2 : temperature;
+
+  const payload = {
+    model,
+    messages: [
+      { role: 'system', content: systemPrompt },
+      { role: 'user', content: userPrompt },
+    ],
+    max_completion_tokens: safeMaxTokens,
+    temperature: safeTemp,
+    reasoning_effort: 'low',
+  };
+
+  if (jsonMode) {
+    payload.reasoning_format = 'hidden';
+    payload.response_format = { type: 'json_object' };
+  }
+
+  return payload;
+}
+
+async function callGroq({
+  systemPrompt,
+  userPrompt,
+  maxTokens,
+  temperature,
+  timeoutMs,
+  apiKey,
+  baseURL = GROQ_BASE_URL,
+  jsonMode = false,
+}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const payload = buildGroqPayload({
+      systemPrompt,
+      userPrompt,
+      maxTokens,
+      temperature,
+      jsonMode,
+    });
+
+    const res = await fetch(`${baseURL}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    });
+
+    if (!res.ok) {
+      throw new Error(`Groq HTTP ${res.status}`);
+    }
+
+    const data = await res.json();
+    const text = data?.choices?.[0]?.message?.content;
+    if (typeof text !== 'string' || !text.trim()) {
+      return null;
+    }
+    return { text: text.trim(), source: 'groq' };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function callOpenAI({
@@ -155,7 +238,7 @@ async function callGemini({
 }
 
 /**
- * Generates plain text from the configured AI provider (OpenAI or Gemini),
+ * Generates plain text from the configured AI provider (Groq, Gemini, or OpenAI),
  * returning { text, source } or null if unconfigured, timed out, or failed.
  */
 async function generateText({
@@ -164,6 +247,7 @@ async function generateText({
   maxTokens = 200,
   temperature = 0.4,
   timeoutMs,
+  jsonMode = false,
 }) {
   const candidates = getProviderCandidates();
   if (candidates.length === 0) {
@@ -172,26 +256,39 @@ async function generateText({
 
   const effectiveTimeout = resolveTimeoutMs(timeoutMs);
 
-  for (const { provider, apiKey } of candidates) {
+  for (const { provider, apiKey, baseURL } of candidates) {
     try {
-      const result =
-        provider === 'openai'
-          ? await callOpenAI({
-              systemPrompt,
-              userPrompt,
-              maxTokens,
-              temperature,
-              timeoutMs: effectiveTimeout,
-              apiKey,
-            })
-          : await callGemini({
-              systemPrompt,
-              userPrompt,
-              maxTokens,
-              temperature,
-              timeoutMs: effectiveTimeout,
-              apiKey,
-            });
+      let result = null;
+      if (provider === 'groq') {
+        result = await callGroq({
+          systemPrompt,
+          userPrompt,
+          maxTokens,
+          temperature,
+          timeoutMs: effectiveTimeout,
+          apiKey,
+          baseURL,
+          jsonMode,
+        });
+      } else if (provider === 'openai') {
+        result = await callOpenAI({
+          systemPrompt,
+          userPrompt,
+          maxTokens,
+          temperature,
+          timeoutMs: effectiveTimeout,
+          apiKey,
+        });
+      } else if (provider === 'gemini') {
+        result = await callGemini({
+          systemPrompt,
+          userPrompt,
+          maxTokens,
+          temperature,
+          timeoutMs: effectiveTimeout,
+          apiKey,
+        });
+      }
 
       if (result) {
         return result;
@@ -205,5 +302,8 @@ async function generateText({
 }
 
 module.exports = {
+  GROQ_BASE_URL,
   generateText,
+  getProviderCandidates,
+  buildGroqPayload,
 };
