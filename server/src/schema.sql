@@ -3,7 +3,7 @@ CREATE TABLE IF NOT EXISTS users (
   name TEXT NOT NULL,
   email TEXT UNIQUE NOT NULL,
   password_hash TEXT NOT NULL,
-  role TEXT NOT NULL DEFAULT 'fan'
+  role TEXT NOT NULL DEFAULT 'fan' CONSTRAINT users_role_check CHECK (role IN ('fan', 'admin'))
 );
 
 CREATE TABLE IF NOT EXISTS matches (

@@ -2,16 +2,21 @@ import { useEffect, useRef, useState } from 'react';
 import {
   API_BASE,
   WS_URL,
+  clearAuthToken,
   formatBallOversLabel,
   getOrCreateUserId,
+  getStoredAuthToken,
   getStoredDisplayName,
   loadOfflineScorecard,
+  saveAuthToken,
   saveDisplayName,
   saveOfflineScorecard,
 } from './config';
 import PredictPanel from './components/PredictPanel';
 import ChatPanel from './components/ChatPanel';
 import AskPanel from './components/AskPanel';
+import AuthModal from './components/AuthModal';
+import AdminControls from './components/AdminControls';
 
 const MATCH_ID = 'demo';
 
@@ -26,6 +31,9 @@ function formatCrr(totalRuns = 0, legalBalls = 0) {
 export default function App() {
   const [userId] = useState(() => getOrCreateUserId());
   const [displayName, setDisplayName] = useState(() => getStoredDisplayName());
+  const [authToken, setAuthToken] = useState(() => getStoredAuthToken());
+  const [authUser, setAuthUser] = useState(null);
+  const [authModalMode, setAuthModalMode] = useState(null);
   const [activeTab, setActiveTab] = useState('predict');
   const [isOffline, setIsOffline] = useState(() =>
     typeof navigator !== 'undefined' ? !navigator.onLine : false
@@ -51,6 +59,49 @@ export default function App() {
     setDisplayName(name);
     saveDisplayName(name);
   }
+
+  function handleAuthSuccess({ token, user }) {
+    saveAuthToken(token);
+    setAuthToken(token);
+    setAuthUser(user);
+    setAuthModalMode(null);
+    if (user?.name) {
+      handleDisplayNameChange(user.name);
+    }
+  }
+
+  function handleLogout() {
+    clearAuthToken();
+    setAuthToken('');
+    setAuthUser(null);
+  }
+
+  useEffect(() => {
+    const token = getStoredAuthToken();
+    if (!token) return;
+
+    fetch(`${API_BASE}/api/auth/me`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then((res) => {
+        if (res.status === 401) {
+          clearAuthToken();
+          setAuthToken('');
+          setAuthUser(null);
+          return null;
+        }
+        return res.ok ? res.json() : null;
+      })
+      .then((data) => {
+        if (data?.user) {
+          setAuthUser(data.user);
+          if (data.user.name) {
+            handleDisplayNameChange(data.user.name);
+          }
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     const initial = loadOfflineScorecard();
@@ -266,7 +317,7 @@ export default function App() {
   return (
     <div className="min-h-screen overflow-x-hidden bg-slate-950 text-slate-100">
       <header className="border-b border-slate-800 bg-slate-900/90 px-4 py-3">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-2">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2 sm:gap-3">
             <span className="shrink-0 rounded bg-emerald-500 px-2 py-0.5 text-xs font-bold uppercase tracking-wide text-slate-950">
               Krikbuzz Live
@@ -275,17 +326,60 @@ export default function App() {
               {match ? `${match.team_a} vs ${match.team_b}` : 'Loading match...'}
             </span>
           </div>
-          <span
-            className={`shrink-0 text-xs font-medium ${
-              isOffline
-                ? 'text-amber-300'
-                : wsConnected
-                ? 'text-emerald-400'
-                : 'text-amber-400'
-            }`}
-          >
-            {isOffline ? '● Offline' : wsConnected ? '● Live WS' : '○ Reconnecting'}
-          </span>
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+            <span
+              className={`shrink-0 text-xs font-medium ${
+                isOffline
+                  ? 'text-amber-300'
+                  : wsConnected
+                  ? 'text-emerald-400'
+                  : 'text-amber-400'
+              }`}
+            >
+              {isOffline ? '● Offline' : wsConnected ? '● Live WS' : '○ Reconnecting'}
+            </span>
+
+            {authUser ? (
+              <div className="flex items-center gap-2">
+                <span className="max-w-[120px] truncate text-xs font-medium text-slate-200">
+                  {authUser.name}
+                </span>
+                <span
+                  className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${
+                    authUser.role === 'admin'
+                      ? 'bg-amber-500/20 text-amber-300'
+                      : 'bg-emerald-500/20 text-emerald-300'
+                  }`}
+                >
+                  {authUser.role}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="min-h-[36px] rounded-md border border-slate-700 bg-slate-800 px-2.5 text-xs font-medium text-slate-200 hover:border-slate-500 hover:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                >
+                  Log Out
+                </button>
+              </div>
+            ) : (
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setAuthModalMode('login')}
+                  className="min-h-[36px] rounded-md border border-slate-700 bg-slate-800 px-2.5 text-xs font-medium text-slate-200 hover:border-emerald-500/60 hover:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                >
+                  Log In
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAuthModalMode('signup')}
+                  className="min-h-[36px] rounded-md bg-emerald-600 px-2.5 text-xs font-semibold text-white hover:bg-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-400"
+                >
+                  Sign Up
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </header>
 
@@ -300,6 +394,15 @@ export default function App() {
 
       <main className="mx-auto grid max-w-6xl gap-4 p-3 sm:gap-6 sm:p-4 lg:grid-cols-12">
         <section className="min-w-0 space-y-4 lg:col-span-7">
+          {authUser?.role === 'admin' && (
+            <AdminControls
+              matchId={MATCH_ID}
+              matchStatus={match?.status}
+              token={authToken}
+              isOffline={isOffline}
+            />
+          )}
+
           {match && (
             <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-3 sm:p-4">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -448,6 +551,14 @@ export default function App() {
           )}
         </section>
       </main>
+
+      {authModalMode && (
+        <AuthModal
+          initialMode={authModalMode}
+          onClose={() => setAuthModalMode(null)}
+          onSuccess={handleAuthSuccess}
+        />
+      )}
     </div>
   );
 }

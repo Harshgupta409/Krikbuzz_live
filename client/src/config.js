@@ -15,6 +15,7 @@ export const WS_URL = (
 const USER_ID_KEY = 'krikbuzz_user_id';
 const DISPLAY_NAME_KEY = 'krikbuzz_display_name';
 const OFFLINE_SCORECARD_KEY = 'krikbuzz_offline_scorecard_v1';
+const AUTH_TOKEN_KEY = 'krikbuzz_auth_token';
 
 export function getOrCreateUserId() {
   let id = localStorage.getItem(USER_ID_KEY);
@@ -66,5 +67,31 @@ export function loadOfflineScorecard() {
     return parsed;
   } catch {
     return null;
+  }
+}
+
+export function getStoredAuthToken() {
+  try {
+    return localStorage.getItem(AUTH_TOKEN_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function saveAuthToken(token) {
+  try {
+    if (token) {
+      localStorage.setItem(AUTH_TOKEN_KEY, token);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function clearAuthToken() {
+  try {
+    localStorage.removeItem(AUTH_TOKEN_KEY);
+  } catch {
+    // ignore storage errors
   }
 }

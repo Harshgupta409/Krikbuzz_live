@@ -85,6 +85,14 @@ process.on('SIGTERM', () => shutdown('SIGTERM'));
 
 async function start() {
   try {
+    if (!process.env.JWT_SECRET || !process.env.JWT_SECRET.trim()) {
+      if (process.env.NODE_ENV === 'production') {
+        console.error('FATAL: JWT_SECRET environment variable is required in production.');
+        process.exit(1);
+      } else {
+        console.warn('Warning: JWT_SECRET is not set. Auth token signing/verification will fail.');
+      }
+    }
     await initDb();
     console.log('Database initialized and seeded');
     setOnOverComplete(settleOverPredictions);

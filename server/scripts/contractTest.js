@@ -58,16 +58,31 @@ async function main() {
     return { http: res.status };
   });
 
-  // 2. Auth signup & login
-  await runCheck('POST /api/auth/signup', async () => {
+  // 2. Auth signup, login & /me
+  await runCheck('POST /api/auth/signup (ignores role)', async () => {
     const { res, data } = await jsonFetch('/api/auth/signup', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: 'Contract Fan', email: fanEmail, password: 'Password123!' }),
+      body: JSON.stringify({
+        name: 'Contract Fan',
+        email: fanEmail,
+        password: 'Password123!',
+        role: 'admin',
+      }),
     });
     assert(res.status === 201 && data.token && data.user?.role === 'fan', `Status ${res.status}`);
     fanToken = data.token;
     return { http: res.status };
+  });
+
+  await runCheck('GET /api/auth/me (401/200)', async () => {
+    const unauth = await jsonFetch('/api/auth/me');
+    assert(unauth.res.status === 401, `Expected 401 without token, got ${unauth.res.status}`);
+    const ok = await jsonFetch('/api/auth/me', {
+      headers: { Authorization: `Bearer ${fanToken}` },
+    });
+    assert(ok.res.status === 200 && ok.data.user?.email === fanEmail && ok.data.user?.role === 'fan', `Status ${ok.res.status}`);
+    return { http: '401/200' };
   });
 
   await runCheck('POST /api/auth/login (admin)', async () => {

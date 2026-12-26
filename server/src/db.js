@@ -77,6 +77,22 @@ async function initDb() {
     END $$;
   `);
 
+  // Idempotent M1 role constraint check on users
+  await pool.query(`
+    DO $$
+    BEGIN
+      IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'users'::regclass
+          AND contype = 'c'
+          AND pg_get_constraintdef(oid) LIKE '%role%'
+      ) THEN
+        ALTER TABLE users
+          ADD CONSTRAINT users_role_check CHECK (role IN ('fan', 'admin'));
+      END IF;
+    END $$;
+  `);
+
   await pool.query(`
     ALTER TABLE matches ADD COLUMN IF NOT EXISTS first_innings_runs INTEGER;
     ALTER TABLE matches ADD COLUMN IF NOT EXISTS first_innings_wickets INTEGER;
@@ -96,12 +112,16 @@ async function initDb() {
     ['demo', 'IND', 'AUS', 'live']
   );
 
-  const adminHash = await bcrypt.hash('admin123', 10);
+  const adminEmail = (process.env.ADMIN_EMAIL || 'admin@krikbuzz.com')
+    .trim()
+    .toLowerCase();
+  const adminPassword = process.env.ADMIN_PASSWORD || 'admin123';
+  const adminHash = await bcrypt.hash(adminPassword, 10);
   await pool.query(
     `INSERT INTO users (name, email, password_hash, role)
      VALUES ($1, $2, $3, $4)
      ON CONFLICT (email) DO NOTHING`,
-    ['Admin', 'admin@krikbuzz.com', adminHash, 'admin']
+    ['Admin', adminEmail, adminHash, 'admin']
   );
 }
 
