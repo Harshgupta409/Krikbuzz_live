@@ -8,6 +8,8 @@ export default function ChatPanel({
   onDisplayNameChange,
   messages,
   isOffline,
+  loading = false,
+  fetchError = '',
 }) {
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
@@ -49,9 +51,9 @@ export default function ChatPanel({
   return (
     <div className="flex h-[460px] flex-col rounded-lg border border-slate-800 bg-slate-900/70">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 px-3 py-2">
-        <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+        <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
           Live Fan Chat
-        </span>
+        </h3>
         <input
           type="text"
           value={displayName}
@@ -64,8 +66,12 @@ export default function ChatPanel({
       </div>
 
       <div className="flex-1 space-y-2 overflow-y-auto p-3">
-        {messages.length === 0 ? (
-          <p className="text-xs text-slate-500">No messages yet. Say hello!</p>
+        {loading && messages.length === 0 ? (
+          <p role="status" aria-live="polite" className="text-xs text-slate-400">
+            Loading chat messages...
+          </p>
+        ) : messages.length === 0 ? (
+          <p className="text-xs text-slate-400">No messages yet. Start the match chat!</p>
         ) : (
           messages.map((m) => (
             <div
@@ -82,12 +88,21 @@ export default function ChatPanel({
       </div>
 
       <form onSubmit={handleSend} className="border-t border-slate-800 p-3">
+        {fetchError && (
+          <p role="alert" className="mb-2 text-xs text-rose-400">
+            {fetchError}
+          </p>
+        )}
         {isOffline && (
-          <p className="mb-2 text-xs text-amber-300">
+          <p role="status" aria-live="polite" className="mb-2 text-xs text-amber-300">
             Offline — reconnect to send chat messages.
           </p>
         )}
-        {error && <p className="mb-2 text-xs text-rose-400">{error}</p>}
+        {error && (
+          <p role="alert" className="mb-2 text-xs text-rose-400">
+            {error}
+          </p>
+        )}
         <div className="flex items-center justify-between gap-2">
           <input
             type="text"
@@ -95,18 +110,19 @@ export default function ChatPanel({
             maxLength={280}
             disabled={isOffline}
             onChange={(e) => setText(e.target.value)}
+            aria-label="Chat message"
             placeholder={isOffline ? 'Offline...' : 'Cheer for your team...'}
-            className="min-h-[44px] min-w-0 flex-1 rounded-md border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 placeholder-slate-500 focus:border-emerald-500 focus:outline-none disabled:opacity-50"
+            className="min-h-[44px] min-w-0 flex-1 rounded-md border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 placeholder-slate-400 focus:border-emerald-500 focus:outline-none disabled:opacity-50"
           />
           <button
             type="submit"
             disabled={sending || isOffline || !text.trim()}
             className="min-h-[44px] shrink-0 rounded-md bg-emerald-600 px-4 text-xs font-semibold text-white hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            Send
+            {sending ? 'Sending...' : 'Send'}
           </button>
         </div>
-        <div className="mt-1 text-right text-[10px] text-slate-500">
+        <div className="mt-1 text-right text-[10px] text-slate-400">
           {text.length}/280
         </div>
       </form>

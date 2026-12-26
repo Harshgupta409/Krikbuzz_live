@@ -47,6 +47,8 @@ export default function PredictPanel({
   onPredictionPlaced,
   resolutionBanner,
   isOffline,
+  loading = false,
+  fetchError = '',
 }) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -91,7 +93,11 @@ export default function PredictPanel({
   return (
     <div className="space-y-4">
       {resolutionBanner && (
-        <div className="rounded-lg border border-emerald-500/30 bg-emerald-950/50 p-3 text-xs text-emerald-200">
+        <div
+          role="status"
+          aria-live="polite"
+          className="rounded-lg border border-emerald-500/30 bg-emerald-950/50 p-3 text-xs text-emerald-200"
+        >
           <div className="font-semibold">
             Over {resolutionBanner.overNum} settled: {resolutionBanner.actualRuns} runs
           </div>
@@ -166,20 +172,36 @@ export default function PredictPanel({
           })}
         </div>
 
+        {fetchError && (
+          <p role="alert" className="mt-2 text-xs text-rose-400">
+            {fetchError}
+          </p>
+        )}
+        {loading && (
+          <p role="status" aria-live="polite" className="mt-2 text-xs text-slate-300">
+            Loading predictions...
+          </p>
+        )}
         {isOffline && (
-          <p className="mt-2 text-xs text-amber-300">
+          <p role="status" aria-live="polite" className="mt-2 text-xs text-amber-300">
             Offline — reconnect to submit over predictions.
           </p>
         )}
-        {error && <p className="mt-2 text-xs text-rose-400">{error}</p>}
+        {error && (
+          <p role="alert" className="mt-2 text-xs text-rose-400">
+            {error}
+          </p>
+        )}
       </div>
 
       <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3">
-        <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+        <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
           Live Leaderboard
         </h3>
         {leaderboard.length === 0 ? (
-          <p className="mt-2 text-xs text-slate-500">No predictions scored yet.</p>
+          <p className="mt-2 text-xs text-slate-400">
+            No predictions scored yet. Settled overs appear here.
+          </p>
         ) : (
           <div className="mt-2 space-y-1.5">
             {leaderboard.map((row, idx) => (
@@ -188,7 +210,7 @@ export default function PredictPanel({
                 className="flex items-center justify-between gap-2 rounded bg-slate-950/60 px-2.5 py-2 text-xs"
               >
                 <div className="flex min-w-0 items-center gap-2">
-                  <span className="w-5 shrink-0 text-slate-500">#{idx + 1}</span>
+                  <span className="w-5 shrink-0 text-slate-400">#{idx + 1}</span>
                   <span className="truncate font-medium text-slate-200">
                     {row.display_name}
                   </span>
@@ -207,11 +229,15 @@ export default function PredictPanel({
         )}
       </div>
 
-      {userPredictions.length > 0 && (
-        <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3">
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-            Your Picks
-          </h3>
+      <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3">
+        <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+          Your Picks
+        </h3>
+        {userPredictions.length === 0 ? (
+          <p className="mt-2 text-xs text-slate-400">
+            No prediction submitted yet. Pick a runs bucket above before the over starts.
+          </p>
+        ) : (
           <div className="mt-2 max-h-40 space-y-1.5 overflow-y-auto">
             {userPredictions.map((p) => (
               <div
@@ -226,8 +252,8 @@ export default function PredictPanel({
               </div>
             ))}
           </div>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 }

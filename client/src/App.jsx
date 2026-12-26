@@ -19,6 +19,11 @@ import AuthModal from './components/AuthModal';
 import AdminControls from './components/AdminControls';
 
 const MATCH_ID = 'demo';
+const TABS = [
+  { id: 'predict', label: 'Predict' },
+  { id: 'chat', label: 'Chat' },
+  { id: 'ask', label: 'Ask' },
+];
 
 function formatOvers(legalBalls = 0) {
   return `${Math.floor(legalBalls / 6)}.${legalBalls % 6}`;
@@ -52,8 +57,14 @@ export default function App() {
   });
   const [resolutionBanner, setResolutionBanner] = useState(null);
   const [resetNonce, setResetNonce] = useState(0);
+  const [matchLoading, setMatchLoading] = useState(() => !loadOfflineScorecard()?.match);
+  const [matchFetchError, setMatchFetchError] = useState('');
+  const [panelsLoading, setPanelsLoading] = useState(true);
+  const [panelsFetchError, setPanelsFetchError] = useState('');
 
   const lastSeqRef = useRef(0);
+  const authTriggerRef = useRef(null);
+  const tabRefs = useRef({});
 
   function handleDisplayNameChange(name) {
     setDisplayName(name);
@@ -125,7 +136,10 @@ export default function App() {
   }, []);
 
   async function refreshPredictionsAndChat() {
-    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setPanelsLoading(false);
+      return;
+    }
     try {
       const [pRes, cRes] = await Promise.all([
         fetch(
@@ -141,8 +155,15 @@ export default function App() {
         const cData = await cRes.json();
         setChatMessages(cData.messages || []);
       }
+      if (!pRes.ok || !cRes.ok) {
+        setPanelsFetchError('Some match panels could not refresh.');
+      } else {
+        setPanelsFetchError('');
+      }
     } catch {
-      // ignore transient network errors
+      setPanelsFetchError('Unable to reach server for predictions/chat.');
+    } finally {
+      setPanelsLoading(false);
     }
   }
 
@@ -150,7 +171,10 @@ export default function App() {
     if (!isOffline) {
       // Fetch REST scorecard so Service Worker caches it for offline reloads
       fetch(`${API_BASE}/api/matches/${MATCH_ID}`)
-        .then((res) => (res.ok ? res.json() : null))
+        .then((res) => {
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          return res.json();
+        })
         .then((data) => {
           if (data?.match) {
             setMatch((prev) => prev || data.match);
@@ -160,11 +184,20 @@ export default function App() {
               balls: data.recentBalls || [],
             });
             setCachedAt(Date.now());
+            setMatchFetchError('');
           }
         })
-        .catch(() => {});
+        .catch(() => {
+          setMatchFetchError('Unable to fetch latest match snapshot. Showing cached or live WS data.');
+        })
+        .finally(() => {
+          setMatchLoading(false);
+        });
 
       refreshPredictionsAndChat();
+    } else {
+      setMatchLoading(false);
+      setPanelsLoading(false);
     }
   }, [userId, isOffline]);
 
@@ -314,20 +347,51 @@ export default function App() {
     }));
   }
 
+  function handleTabKeyDown(e, currentIdx) {
+    let nextIdx = null;
+    if (e.key === 'ArrowRight') {
+      nextIdx = (currentIdx + 1) % TABS.length;
+    } else if (e.key === 'ArrowLeft') {
+      nextIdx = (currentIdx - 1 + TABS.length) % TABS.length;
+    } else if (e.key === 'Home') {
+      nextIdx = 0;
+    } else if (e.key === 'End') {
+      nextIdx = TABS.length - 1;
+    }
+    if (nextIdx !== null) {
+      e.preventDefault();
+      const nextTab = TABS[nextIdx];
+      setActiveTab(nextTab.id);
+      const btn = tabRefs.current[nextTab.id];
+      if (btn) btn.focus();
+    }
+  }
+
+  function closeAuthModal() {
+    setAuthModalMode(null);
+    setTimeout(() => {
+      if (authTriggerRef.current) {
+        authTriggerRef.current.focus();
+      }
+    }, 0);
+  }
+
   return (
     <div className="min-h-screen overflow-x-hidden bg-slate-950 text-slate-100">
       <header className="border-b border-slate-800 bg-slate-900/90 px-4 py-3">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2 sm:gap-3">
-            <span className="shrink-0 rounded bg-emerald-500 px-2 py-0.5 text-xs font-bold uppercase tracking-wide text-slate-950">
+            <h1 className="shrink-0 rounded bg-emerald-500 px-2 py-0.5 text-xs font-bold uppercase tracking-wide text-slate-950">
               Krikbuzz Live
-            </span>
+            </h1>
             <span className="truncate text-sm font-semibold text-white">
               {match ? `${match.team_a} vs ${match.team_b}` : 'Loading match...'}
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-2 sm:gap-3">
             <span
+              role="status"
+              aria-live="polite"
               className={`shrink-0 text-xs font-medium ${
                 isOffline
                   ? 'text-amber-300'
@@ -356,7 +420,8 @@ export default function App() {
                 <button
                   type="button"
                   onClick={handleLogout}
-                  className="min-h-[36px] rounded-md border border-slate-700 bg-slate-800 px-2.5 text-xs font-medium text-slate-200 hover:border-slate-500 hover:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  aria-label="Log out"
+                  className="min-h-[36px] rounded-md border border-slate-700 bg-slate-800 px-2.5 text-xs font-medium text-slate-200 hover:border-slate-500 hover:text-white"
                 >
                   Log Out
                 </button>
@@ -365,15 +430,23 @@ export default function App() {
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => setAuthModalMode('login')}
-                  className="min-h-[36px] rounded-md border border-slate-700 bg-slate-800 px-2.5 text-xs font-medium text-slate-200 hover:border-emerald-500/60 hover:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  onClick={(e) => {
+                    authTriggerRef.current = e.currentTarget;
+                    setAuthModalMode('login');
+                  }}
+                  aria-label="Open log in modal"
+                  className="min-h-[36px] rounded-md border border-slate-700 bg-slate-800 px-2.5 text-xs font-medium text-slate-200 hover:border-emerald-500/60 hover:text-white"
                 >
                   Log In
                 </button>
                 <button
                   type="button"
-                  onClick={() => setAuthModalMode('signup')}
-                  className="min-h-[36px] rounded-md bg-emerald-600 px-2.5 text-xs font-semibold text-white hover:bg-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-400"
+                  onClick={(e) => {
+                    authTriggerRef.current = e.currentTarget;
+                    setAuthModalMode('signup');
+                  }}
+                  aria-label="Open sign up modal"
+                  className="min-h-[36px] rounded-md bg-emerald-600 px-2.5 text-xs font-semibold text-white hover:bg-emerald-500"
                 >
                   Sign Up
                 </button>
@@ -384,11 +457,25 @@ export default function App() {
       </header>
 
       {isOffline && (
-        <div className="border-b border-amber-500/30 bg-amber-950/60 px-4 py-2 text-center text-xs text-amber-200">
+        <div
+          role="status"
+          aria-live="polite"
+          className="border-b border-amber-500/30 bg-amber-950/60 px-4 py-2 text-center text-xs text-amber-200"
+        >
           Offline — showing cached scorecard
           {cachedAt
             ? ` (Last updated ${new Date(cachedAt).toLocaleTimeString()})`
             : ''}
+        </div>
+      )}
+
+      {matchFetchError && !isOffline && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="border-b border-rose-500/30 bg-rose-950/40 px-4 py-1.5 text-center text-xs text-rose-200"
+        >
+          {matchFetchError}
         </div>
       )}
 
@@ -403,11 +490,18 @@ export default function App() {
             />
           )}
 
-          {match && (
+          {match ? (
             <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-3 sm:p-4">
+              <div
+                aria-live="polite"
+                aria-atomic="true"
+                className="sr-only"
+              >
+                {`${match.team_a} vs ${match.team_b}, Innings ${match.current_innings}, ${match.total_runs} for ${match.wickets} in ${formatOvers(match.legal_balls)} overs, status ${match.status}`}
+              </div>
               <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <div className="min-w-0">
-                  <div className="flex items-center gap-2 text-xs uppercase tracking-wider text-slate-400">
+                  <div className="flex items-center gap-2 text-xs uppercase tracking-wider text-slate-300">
                     <span>Innings {match.current_innings}</span>
                     <span>·</span>
                     <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-semibold text-slate-200">
@@ -418,7 +512,7 @@ export default function App() {
                   </div>
                   <div className="mt-1 text-2xl font-bold text-white sm:text-3xl">
                     {match.total_runs}/{match.wickets}{' '}
-                    <span className="text-sm font-normal text-slate-400 sm:text-base">
+                    <span className="text-sm font-normal text-slate-300 sm:text-base">
                       ({formatOvers(match.legal_balls)} ov)
                     </span>
                   </div>
@@ -435,23 +529,37 @@ export default function App() {
                 )}
               </div>
               {match.result && (
-                <div className="mt-2 rounded bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-300">
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="mt-2 rounded bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-300"
+                >
                   {match.result}
                 </div>
               )}
             </div>
+          ) : (
+            <div
+              role="status"
+              aria-live="polite"
+              className="rounded-xl border border-slate-800 bg-slate-900/80 p-4 text-xs text-slate-300"
+            >
+              {matchLoading ? 'Loading live scoreboard...' : 'Scoreboard unavailable.'}
+            </div>
           )}
 
           <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-3 sm:p-4">
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
               Ball-by-Ball Commentary
             </h2>
             <div className="mt-3 max-h-[380px] space-y-2 overflow-y-auto pr-1 sm:max-h-[420px]">
               {balls.length === 0 ? (
-                <p className="text-xs text-slate-500">
+                <p className="text-xs text-slate-400">
                   {isOffline
                     ? 'No cached deliveries available offline.'
-                    : 'Waiting for next delivery...'}
+                    : matchLoading
+                    ? 'Loading recent deliveries...'
+                    : 'Waiting for the first ball of the match...'}
                 </p>
               ) : (
                 [...balls].reverse().map((b) => (
@@ -497,65 +605,88 @@ export default function App() {
         </section>
 
         <section className="min-w-0 space-y-4 lg:col-span-5">
-          <div className="grid grid-cols-3 gap-1 rounded-lg border border-slate-800 bg-slate-900 p-1">
-            {[
-              { id: 'predict', label: 'Predict' },
-              { id: 'chat', label: 'Chat' },
-              { id: 'ask', label: 'Ask' },
-            ].map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={`min-h-[44px] rounded-md py-2 text-xs font-semibold transition ${
-                  activeTab === tab.id
-                    ? 'bg-emerald-600 text-white'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
+          <div
+            role="tablist"
+            aria-label="Match panels"
+            className="grid grid-cols-3 gap-1 rounded-lg border border-slate-800 bg-slate-900 p-1"
+          >
+            {TABS.map((tab, idx) => {
+              const isActive = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  ref={(el) => {
+                    tabRefs.current[tab.id] = el;
+                  }}
+                  type="button"
+                  role="tab"
+                  id={`tab-${tab.id}`}
+                  aria-selected={isActive}
+                  aria-controls={`panel-${tab.id}`}
+                  tabIndex={isActive ? 0 : -1}
+                  onClick={() => setActiveTab(tab.id)}
+                  onKeyDown={(e) => handleTabKeyDown(e, idx)}
+                  className={`min-h-[44px] rounded-md py-2 text-xs font-semibold transition ${
+                    isActive
+                      ? 'bg-emerald-600 text-white'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
           </div>
 
-          {activeTab === 'predict' && (
-            <PredictPanel
-              matchId={MATCH_ID}
-              userId={userId}
-              displayName={displayName}
-              predState={predState}
-              onPredictionPlaced={handlePredictionPlaced}
-              resolutionBanner={resolutionBanner}
-              isOffline={isOffline}
-            />
-          )}
+          <div
+            role="tabpanel"
+            id={`panel-${activeTab}`}
+            aria-labelledby={`tab-${activeTab}`}
+            tabIndex={0}
+          >
+            {activeTab === 'predict' && (
+              <PredictPanel
+                matchId={MATCH_ID}
+                userId={userId}
+                displayName={displayName}
+                predState={predState}
+                onPredictionPlaced={handlePredictionPlaced}
+                resolutionBanner={resolutionBanner}
+                isOffline={isOffline}
+                loading={panelsLoading}
+                fetchError={panelsFetchError}
+              />
+            )}
 
-          {activeTab === 'chat' && (
-            <ChatPanel
-              matchId={MATCH_ID}
-              userId={userId}
-              displayName={displayName}
-              onDisplayNameChange={handleDisplayNameChange}
-              messages={chatMessages}
-              isOffline={isOffline}
-            />
-          )}
+            {activeTab === 'chat' && (
+              <ChatPanel
+                matchId={MATCH_ID}
+                userId={userId}
+                displayName={displayName}
+                onDisplayNameChange={handleDisplayNameChange}
+                messages={chatMessages}
+                isOffline={isOffline}
+                loading={panelsLoading}
+                fetchError={panelsFetchError}
+              />
+            )}
 
-          {activeTab === 'ask' && (
-            <AskPanel
-              matchId={MATCH_ID}
-              userId={userId}
-              resetNonce={resetNonce}
-              isOffline={isOffline}
-            />
-          )}
+            {activeTab === 'ask' && (
+              <AskPanel
+                matchId={MATCH_ID}
+                userId={userId}
+                resetNonce={resetNonce}
+                isOffline={isOffline}
+              />
+            )}
+          </div>
         </section>
       </main>
 
       {authModalMode && (
         <AuthModal
           initialMode={authModalMode}
-          onClose={() => setAuthModalMode(null)}
+          onClose={closeAuthModal}
           onSuccess={handleAuthSuccess}
         />
       )}

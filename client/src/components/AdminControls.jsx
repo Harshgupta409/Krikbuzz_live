@@ -116,6 +116,8 @@ export default function AdminControls({ matchId, matchStatus, token, isOffline }
 
       {feedback.text && (
         <p
+          role={feedback.type === 'error' ? 'alert' : 'status'}
+          aria-live={feedback.type === 'error' ? 'assertive' : 'polite'}
           className={`mt-2 text-xs ${
             feedback.type === 'error' ? 'text-rose-400' : 'text-emerald-300'
           }`}

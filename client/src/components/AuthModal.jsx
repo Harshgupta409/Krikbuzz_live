@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { API_BASE } from '../config';
 
 export default function AuthModal({ initialMode = 'login', onClose, onSuccess }) {
@@ -9,10 +9,18 @@ export default function AuthModal({ initialMode = 'login', onClose, onSuccess })
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
+  const nameInputRef = useRef(null);
+  const emailInputRef = useRef(null);
+
   useEffect(() => {
     setMode(initialMode);
     setError('');
   }, [initialMode]);
+
+  useEffect(() => {
+    const target = mode === 'signup' ? nameInputRef.current : emailInputRef.current;
+    if (target) target.focus();
+  }, [mode]);
 
   useEffect(() => {
     function handleKeyDown(e) {
@@ -121,6 +129,7 @@ export default function AuthModal({ initialMode = 'login', onClose, onSuccess })
                 Name
               </label>
               <input
+                ref={nameInputRef}
                 id="auth-name"
                 type="text"
                 required
@@ -141,6 +150,7 @@ export default function AuthModal({ initialMode = 'login', onClose, onSuccess })
               Email
             </label>
             <input
+              ref={emailInputRef}
               id="auth-email"
               type="email"
               required
