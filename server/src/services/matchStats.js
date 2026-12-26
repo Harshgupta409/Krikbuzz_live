@@ -5,6 +5,10 @@ function formatOvers(legalBalls) {
   return `${Math.floor(legalBalls / 6)}.${legalBalls % 6}`;
 }
 
+function formatOverBall(overNumber, ballInOver) {
+  return `${Math.max(0, Number(overNumber) - 1)}.${ballInOver}`;
+}
+
 function formatBallLabel(b) {
   if (b.extra_type === 'wide') return 'WD';
   if (b.extra_type === 'no_ball') return 'NB';
@@ -176,7 +180,7 @@ async function getMatchSnapshotStats(matchId) {
       overEntry.wickets += 1;
       fallOfWickets.push({
         innings: b.innings,
-        over: `${b.over_num}.${b.ball_in_over}`,
+        over: formatOverBall(b.over_num, b.ball_in_over),
         batsman: b.batsman,
         bowler: b.bowler,
         seq: b.seq,
