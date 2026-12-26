@@ -95,7 +95,7 @@ router.post('/:id/chat', async (req, res) => {
     );
 
     if (!mod.allowed) {
-      return res.status(400).json({
+      return res.status(422).json({
         error: mod.reason || 'Message blocked by moderation.',
         moderationStatus: 'blocked',
         source: mod.source,

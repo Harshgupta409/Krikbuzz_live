@@ -11,12 +11,12 @@ function parseEnvInt(name, fallback, { min = 0 } = {}) {
   return Math.floor(parsed);
 }
 
-const COOLDOWN_MS = parseEnvInt('CHAT_COOLDOWN_MS', 3000, { min: 0 });
-const USER_MAX = parseEnvInt('CHAT_RATE_MAX_PER_USER', 10, { min: 1 });
-const USER_WINDOW_MS = parseEnvInt('CHAT_RATE_WINDOW_MS', 60000, { min: 1000 });
+const COOLDOWN_MS = parseEnvInt('CHAT_COOLDOWN_MS', 0, { min: 0 });
+const USER_MAX = parseEnvInt('CHAT_RATE_MAX_PER_USER', 5, { min: 1 });
+const USER_WINDOW_MS = parseEnvInt('CHAT_RATE_WINDOW_MS', 10000, { min: 1000 });
 const IP_MAX = parseEnvInt('CHAT_RATE_MAX_PER_IP', 60, { min: 1 });
 const IP_WINDOW_MS = 60000;
-const DUPLICATE_WINDOW_MS = 15000;
+const DUPLICATE_WINDOW_MS = parseEnvInt('DUPLICATE_WINDOW_MS', 0, { min: 0 });
 const PRUNE_INTERVAL_MS = 60000;
 
 const ASK_COOLDOWN_MS = parseEnvInt('ASK_COOLDOWN_MS', 2000, { min: 0 });
@@ -90,7 +90,7 @@ function checkChatRateLimit({ userId, ip, message, now = Date.now() }) {
     return {
       allowed: false,
       retryAfterSec,
-      reason: `Rate limit reached (${USER_MAX} messages per minute). Try again in ${retryAfterSec}s.`,
+      reason: `Rate limit reached (${USER_MAX} messages per ${Math.round(USER_WINDOW_MS / 1000)}s). Try again in ${retryAfterSec}s.`,
     };
   }
 
@@ -109,23 +109,26 @@ function checkChatRateLimit({ userId, ip, message, now = Date.now() }) {
     };
   }
 
-  // 3. Multi-message duplicate spam check
-  const recentMsgs = pruneMessages(
-    userRecentMessages.get(userKey) || [],
-    now - DUPLICATE_WINDOW_MS
-  );
-  if (normalizedMsg) {
-    const duplicate = recentMsgs.find((entry) => entry.text === normalizedMsg);
-    if (duplicate) {
-      const retryAfterSec = Math.max(
-        1,
-        Math.ceil((duplicate.ts + DUPLICATE_WINDOW_MS - now) / 1000)
-      );
-      return {
-        allowed: false,
-        retryAfterSec,
-        reason: 'Duplicate message detected. Please avoid repeating the same message.',
-      };
+  // 3. Multi-message duplicate spam check (disabled when DUPLICATE_WINDOW_MS === 0)
+  let recentMsgs = null;
+  if (DUPLICATE_WINDOW_MS > 0) {
+    recentMsgs = pruneMessages(
+      userRecentMessages.get(userKey) || [],
+      now - DUPLICATE_WINDOW_MS
+    );
+    if (normalizedMsg) {
+      const duplicate = recentMsgs.find((entry) => entry.text === normalizedMsg);
+      if (duplicate) {
+        const retryAfterSec = Math.max(
+          1,
+          Math.ceil((duplicate.ts + DUPLICATE_WINDOW_MS - now) / 1000)
+        );
+        return {
+          allowed: false,
+          retryAfterSec,
+          reason: 'Duplicate message detected. Please avoid repeating the same message.',
+        };
+      }
     }
   }
 
@@ -134,7 +137,7 @@ function checkChatRateLimit({ userId, ip, message, now = Date.now() }) {
   recentIp.push(now);
   userTimestamps.set(userKey, recentUser);
   ipTimestamps.set(ipKey, recentIp);
-  if (normalizedMsg) {
+  if (DUPLICATE_WINDOW_MS > 0 && normalizedMsg) {
     recentMsgs.push({ text: normalizedMsg, ts: now });
     userRecentMessages.set(userKey, recentMsgs);
   }
@@ -153,10 +156,14 @@ function pruneAll(now = Date.now()) {
     if (pruned.length === 0) ipTimestamps.delete(key);
     else ipTimestamps.set(key, pruned);
   }
-  for (const [key, list] of userRecentMessages.entries()) {
-    const pruned = pruneMessages(list, now - DUPLICATE_WINDOW_MS);
-    if (pruned.length === 0) userRecentMessages.delete(key);
-    else userRecentMessages.set(key, pruned);
+  if (DUPLICATE_WINDOW_MS > 0) {
+    for (const [key, list] of userRecentMessages.entries()) {
+      const pruned = pruneMessages(list, now - DUPLICATE_WINDOW_MS);
+      if (pruned.length === 0) userRecentMessages.delete(key);
+      else userRecentMessages.set(key, pruned);
+    }
+  } else {
+    userRecentMessages.clear();
   }
   for (const [key, list] of askUserTimestamps.entries()) {
     const pruned = pruneTimestamps(list, now - ASK_USER_WINDOW_MS);

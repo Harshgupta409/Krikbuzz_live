@@ -226,7 +226,7 @@ async function main() {
   });
 
   // 6. Chat
-  await runCheck('GET & POST /api/matches/:id/chat (happy + 400 + 429)', async () => {
+  await runCheck('GET & POST /api/matches/:id/chat (happy + 400 + 422 + 429)', async () => {
     const getRes = await jsonFetch(`/api/matches/${MATCH_ID}/chat?limit=20`);
     assert(getRes.res.status === 200 && Array.isArray(getRes.data.messages), `GET status ${getRes.res.status}`);
 
@@ -242,25 +242,25 @@ async function main() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ userId: userIdB, message: 'Visit https://spam.example.com' }),
     });
-    assert(linkSpam.res.status === 400, `Expected 400 link spam, got ${linkSpam.res.status}`);
+    assert(linkSpam.res.status === 422, `Expected 422 link spam, got ${linkSpam.res.status}`);
 
-    const ok = await jsonFetch(`/api/matches/${MATCH_ID}/chat`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ userId: userIdA, displayName: 'Contract Fan', message: 'What a match!' }),
-    });
-    assert(ok.res.status === 201 && ok.data.message?.id, `Expected 201, got ${ok.res.status}`);
-
-    const cool = await jsonFetch(`/api/matches/${MATCH_ID}/chat`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ userId: userIdA, displayName: 'Contract Fan', message: 'Second message!' }),
-    });
-    if (cool.res.status === 429) {
-      assert(Boolean(cool.res.headers.get('retry-after')), 'Expected Retry-After header on 429');
-      return { http: '200/201/400/429' };
+    for (let i = 1; i <= 5; i++) {
+      const ok = await jsonFetch(`/api/matches/${MATCH_ID}/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId: userIdA, displayName: 'Contract Fan', message: `What a match! #${i}` }),
+      });
+      assert(ok.res.status === 201 && ok.data.message?.id, `Expected 201 on msg #${i}, got ${ok.res.status}`);
     }
-    return { http: '200/201/400', note: 'CHAT_COOLDOWN_MS=0 (429 skipped)' };
+
+    const sixth = await jsonFetch(`/api/matches/${MATCH_ID}/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId: userIdA, displayName: 'Contract Fan', message: 'Sixth message!' }),
+    });
+    assert(sixth.res.status === 429, `Expected 429 on 6th message, got ${sixth.res.status}`);
+    assert(Boolean(sixth.res.headers.get('retry-after')), 'Expected Retry-After header on 429');
+    return { http: '200/201/400/422/429' };
   });
 
   // 7. Ask
