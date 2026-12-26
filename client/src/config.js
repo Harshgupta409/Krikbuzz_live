@@ -52,6 +52,11 @@ export function saveOfflineScorecard({ match, balls }) {
   }
 }
 
+export function formatBallOversLabel(overNum, ballInOver) {
+  const completedOvers = Math.max(0, Number(overNum || 1) - 1);
+  return `${completedOvers}.${ballInOver}`;
+}
+
 export function loadOfflineScorecard() {
   try {
     const raw = localStorage.getItem(OFFLINE_SCORECARD_KEY);

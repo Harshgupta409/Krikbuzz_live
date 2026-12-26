@@ -120,7 +120,10 @@ export default function PredictPanel({
               : 'Predictions Closed'}
           </h3>
           <span className="text-[11px] text-slate-400">
-            {stats?.totalVotes || 0} votes
+            {(() => {
+              const votes = stats?.totalVotes || 0;
+              return `${votes} ${votes === 1 ? 'vote' : 'votes'}`;
+            })()}
           </span>
         </div>
         <p className="mt-1 text-xs text-slate-400">

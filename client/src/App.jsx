@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   API_BASE,
   WS_URL,
+  formatBallOversLabel,
   getOrCreateUserId,
   getStoredDisplayName,
   loadOfflineScorecard,
@@ -228,6 +229,7 @@ export default function App() {
           }));
           refreshPredictionsAndChat();
         } else if (msg.type === 'prediction_voided') {
+          setResolutionBanner(null);
           setPredState((prev) => ({
             ...prev,
             leaderboard: msg.leaderboard || prev.leaderboard,
@@ -355,7 +357,7 @@ export default function App() {
                     className="flex items-start gap-2.5 rounded-lg border border-slate-800/80 bg-slate-950/60 p-2.5 text-xs sm:gap-3"
                   >
                     <span className="shrink-0 rounded bg-slate-800 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-200">
-                      {b.over_num}.{b.ball_in_over}
+                      {formatBallOversLabel(b.over_num, b.ball_in_over)}
                     </span>
                     <div className="min-w-0 flex-1">
                       <p className="break-words leading-relaxed text-slate-200">
