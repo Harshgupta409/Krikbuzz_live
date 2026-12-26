@@ -272,4 +272,5 @@ async function getMatchSnapshotStats(matchId) {
 
 module.exports = {
   getMatchSnapshotStats,
+  formatOverBall,
 };

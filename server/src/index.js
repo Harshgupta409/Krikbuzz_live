@@ -20,6 +20,7 @@ const {
   settleOverPredictions,
   voidOpenPredictions,
 } = require('./services/predictions');
+const { generateInningsSummary } = require('./services/inningsSummary');
 
 const app = express();
 const PORT = process.env.PORT || 4000;
@@ -96,7 +97,17 @@ async function start() {
     await initDb();
     console.log('Database initialized and seeded');
     setOnOverComplete(settleOverPredictions);
-    setOnInningsEnd(voidOpenPredictions);
+    setOnInningsEnd(async (info) => {
+      if (!info.isOverFinished) {
+        await voidOpenPredictions(info);
+      }
+      generateInningsSummary({
+        matchId: info.match.id,
+        innings: info.innings,
+      }).catch((err) =>
+        console.warn('Async innings summary error:', err?.message || err)
+      );
+    });
     server.listen(PORT, '0.0.0.0', () => {
       console.log(`Server listening on port ${PORT}`);
       startSimulator();

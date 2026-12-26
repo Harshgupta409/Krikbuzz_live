@@ -7,6 +7,7 @@ const {
   resumeMatch,
   resetMatch,
 } = require('../services/simulator');
+const { getInningsSummaries } = require('../services/inningsSummary');
 
 const router = express.Router();
 
@@ -28,16 +29,20 @@ router.get('/:id', async (req, res) => {
       return res.status(404).json({ error: 'Match not found' });
     }
 
-    const ballsRes = await pool.query(
-      `SELECT * FROM (
-         SELECT * FROM balls WHERE match_id = $1 ORDER BY seq DESC LIMIT 30
-       ) sub ORDER BY seq ASC`,
-      [id]
-    );
+    const [ballsRes, inningsSummaries] = await Promise.all([
+      pool.query(
+        `SELECT * FROM (
+           SELECT * FROM balls WHERE match_id = $1 ORDER BY seq DESC LIMIT 30
+         ) sub ORDER BY seq ASC`,
+        [id]
+      ),
+      getInningsSummaries(id),
+    ]);
 
     return res.json({
       match: matchRes.rows[0],
       recentBalls: ballsRes.rows,
+      inningsSummaries,
     });
   } catch (err) {
     console.error('Get match error:', err);

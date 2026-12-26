@@ -232,7 +232,7 @@ async function playNextBall(matchId = 'demo', { allowPaused = false } = {}) {
   let committedMatch = null;
   let committedBall = null;
   let overCompletedInfo = null;
-  let inningsEndedMidOverInfo = null;
+  let inningsEndedInfo = null;
 
   try {
     await client.query('BEGIN');
@@ -436,11 +436,13 @@ async function playNextBall(matchId = 'demo', { allowPaused = false } = {}) {
         innings,
         overNum,
       };
-    } else if (inningsEnded) {
-      inningsEndedMidOverInfo = {
+    }
+    if (inningsEnded) {
+      inningsEndedInfo = {
         match: committedMatch,
         innings,
         overNum,
+        isOverFinished,
       };
     }
   } catch (err) {
@@ -475,9 +477,9 @@ async function playNextBall(matchId = 'demo', { allowPaused = false } = {}) {
     }
   }
 
-  if (inningsEndedMidOverInfo && onInningsEndCallback) {
+  if (inningsEndedInfo && onInningsEndCallback) {
     try {
-      await onInningsEndCallback(inningsEndedMidOverInfo);
+      await onInningsEndCallback(inningsEndedInfo);
     } catch (err) {
       console.error('onInningsEnd hook error:', err);
     }
@@ -546,6 +548,7 @@ async function resetMatch(matchId = 'demo') {
     await client.query('DELETE FROM balls WHERE match_id = $1', [matchId]);
     await client.query('DELETE FROM predictions WHERE match_id = $1', [matchId]);
     await client.query('DELETE FROM chat_messages WHERE match_id = $1', [matchId]);
+    await client.query('DELETE FROM innings_summaries WHERE match_id = $1', [matchId]);
 
     const updateRes = await client.query(
       `UPDATE matches

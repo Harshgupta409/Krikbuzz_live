@@ -83,3 +83,15 @@ CREATE TABLE IF NOT EXISTS chat_messages (
 
 CREATE INDEX IF NOT EXISTS idx_chat_messages_match_id_desc
   ON chat_messages (match_id, id DESC);
+
+CREATE TABLE IF NOT EXISTS innings_summaries (
+  id SERIAL PRIMARY KEY,
+  match_id TEXT NOT NULL REFERENCES matches(id) ON DELETE CASCADE,
+  innings INTEGER NOT NULL CHECK (innings IN (1, 2)),
+  title TEXT,
+  highlights JSONB NOT NULL,
+  source TEXT NOT NULL CHECK (source IN ('ai', 'sql_fallback')),
+  provider TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (match_id, innings)
+);

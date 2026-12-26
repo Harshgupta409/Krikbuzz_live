@@ -17,6 +17,7 @@ import ChatPanel from './components/ChatPanel';
 import AskPanel from './components/AskPanel';
 import AuthModal from './components/AuthModal';
 import AdminControls from './components/AdminControls';
+import InningsSummaryCard from './components/InningsSummaryCard';
 
 const MATCH_ID = 'demo';
 const TABS = [
@@ -56,6 +57,7 @@ export default function App() {
     userPredictions: [],
   });
   const [resolutionBanner, setResolutionBanner] = useState(null);
+  const [inningsSummaries, setInningsSummaries] = useState([]);
   const [resetNonce, setResetNonce] = useState(0);
   const [matchLoading, setMatchLoading] = useState(() => !loadOfflineScorecard()?.match);
   const [matchFetchError, setMatchFetchError] = useState('');
@@ -185,6 +187,9 @@ export default function App() {
             });
             setCachedAt(Date.now());
             setMatchFetchError('');
+            if (Array.isArray(data.inningsSummaries)) {
+              setInningsSummaries(data.inningsSummaries);
+            }
           }
         })
         .catch(() => {
@@ -262,6 +267,7 @@ export default function App() {
           }
           if (msg.reset) {
             setResolutionBanner(null);
+            setInningsSummaries([]);
             setResetNonce((n) => n + 1);
             refreshPredictionsAndChat();
           }
@@ -297,9 +303,15 @@ export default function App() {
           setBalls([]);
           lastSeqRef.current = 0;
           setResolutionBanner(null);
+          setInningsSummaries([]);
           setResetNonce((n) => n + 1);
           saveOfflineScorecard({ match: msg.match, balls: [] });
           refreshPredictionsAndChat();
+        } else if (msg.type === 'innings_summary' && msg.summary) {
+          setInningsSummaries((prev) => {
+            const filtered = prev.filter((s) => s.innings !== msg.summary.innings);
+            return [...filtered, msg.summary].sort((a, b) => a.innings - b.innings);
+          });
         } else if (msg.type === 'prediction_stats') {
           setPredState((prev) => ({
             ...prev,
@@ -547,6 +559,8 @@ export default function App() {
               {matchLoading ? 'Loading live scoreboard...' : 'Scoreboard unavailable.'}
             </div>
           )}
+
+          <InningsSummaryCard summaries={inningsSummaries} />
 
           <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-3 sm:p-4">
             <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
