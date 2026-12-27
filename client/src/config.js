@@ -1,15 +1,17 @@
+const viteEnv = typeof import.meta !== 'undefined' && import.meta.env ? import.meta.env : {};
+
 const fallbackOrigin =
-  typeof window !== 'undefined' && !import.meta.env.DEV
+  typeof window !== 'undefined' && !viteEnv.DEV
     ? window.location.origin
     : 'http://localhost:4000';
 
-export const API_BASE = (import.meta.env.VITE_API_URL || fallbackOrigin).replace(
+export const API_BASE = (viteEnv.VITE_API_URL || fallbackOrigin).replace(
   /\/$/,
   ''
 );
 
 export const WS_URL = (
-  import.meta.env.VITE_WS_URL || `${API_BASE.replace(/^http/, 'ws')}/ws`
+  viteEnv.VITE_WS_URL || `${API_BASE.replace(/^http/, 'ws')}/ws`
 ).replace(/\/$/, '');
 
 const USER_ID_KEY = 'krikbuzz_user_id';
@@ -56,6 +58,51 @@ export function saveOfflineScorecard({ match, balls }) {
 export function formatBallOversLabel(overNum, ballInOver) {
   const completedOvers = Math.max(0, Number(overNum || 1) - 1);
   return `${completedOvers}.${ballInOver}`;
+}
+
+export function resolveMatchTeams(match) {
+  if (!match) {
+    return {
+      firstInningsTeam: '',
+      secondInningsTeam: '',
+      battingTeam: '',
+      bowlingTeam: '',
+      isCompleted: false,
+    };
+  }
+  const teamA = match.team_a || match.teamA || '';
+  const teamB = match.team_b || match.teamB || '';
+  const tossWinner = match.toss_winner || match.tossWinner || '';
+  const tossDecision = (match.toss_decision || match.tossDecision || '').toLowerCase();
+
+  let firstInningsTeam = teamA;
+  if (
+    tossWinner &&
+    (tossWinner === teamA || tossWinner === teamB) &&
+    (tossDecision === 'bat' || tossDecision === 'bowl')
+  ) {
+    firstInningsTeam =
+      tossDecision === 'bat'
+        ? tossWinner
+        : tossWinner === teamA
+        ? teamB
+        : teamA;
+  }
+
+  const secondInningsTeam = firstInningsTeam === teamA ? teamB : teamA;
+  const innings = Number(match.current_innings ?? match.currentInnings ?? 1);
+  const battingTeam = innings === 2 ? secondInningsTeam : firstInningsTeam;
+  const bowlingTeam = innings === 2 ? firstInningsTeam : secondInningsTeam;
+  const status = (match.status || '').toLowerCase();
+  const isCompleted = status === 'completed' || status === 'finished';
+
+  return {
+    firstInningsTeam,
+    secondInningsTeam,
+    battingTeam,
+    bowlingTeam,
+    isCompleted,
+  };
 }
 
 export function loadOfflineScorecard() {

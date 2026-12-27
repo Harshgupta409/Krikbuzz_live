@@ -8,6 +8,7 @@ import {
   getStoredAuthToken,
   getStoredDisplayName,
   loadOfflineScorecard,
+  resolveMatchTeams,
   saveAuthToken,
   saveDisplayName,
   saveOfflineScorecard,
@@ -503,53 +504,74 @@ export default function App() {
           )}
 
           {match ? (
-            <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-3 sm:p-4">
-              <div
-                aria-live="polite"
-                aria-atomic="true"
-                className="sr-only"
-              >
-                {`${match.team_a} vs ${match.team_b}, Innings ${match.current_innings}, ${match.total_runs} for ${match.wickets} in ${formatOvers(match.legal_balls)} overs, status ${match.status}`}
-              </div>
-              <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2 text-xs uppercase tracking-wider text-slate-300">
-                    <span>Innings {match.current_innings}</span>
-                    <span>·</span>
-                    <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-semibold text-slate-200">
-                      {match.status}
-                    </span>
-                    <span>·</span>
-                    <span>CRR {formatCrr(match.total_runs, match.legal_balls)}</span>
+            (() => {
+              const teams = resolveMatchTeams(match);
+              return (
+                <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-3 sm:p-4">
+                  <div
+                    aria-live="polite"
+                    aria-atomic="true"
+                    className="sr-only"
+                  >
+                    {`${teams.battingTeam} ${teams.isCompleted ? '' : 'batting, '}${match.total_runs} for ${match.wickets} in ${formatOvers(match.legal_balls)} overs, Innings ${match.current_innings}, status ${match.status}`}
                   </div>
-                  <div className="mt-1 text-2xl font-bold text-white sm:text-3xl">
-                    {match.total_runs}/{match.wickets}{' '}
-                    <span className="text-sm font-normal text-slate-300 sm:text-base">
-                      ({formatOvers(match.legal_balls)} ov)
-                    </span>
-                  </div>
-                </div>
-                {match.target !== null && (
-                  <div className="text-left text-xs text-slate-300 sm:text-right">
-                    <div>
-                      1st Inn: {match.first_innings_runs}/{match.first_innings_wickets}
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs uppercase tracking-wider text-slate-300">
+                        <span>Innings {match.current_innings}</span>
+                        <span>·</span>
+                        <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-semibold text-slate-200">
+                          {match.status}
+                        </span>
+                        <span>·</span>
+                        <span>CRR {formatCrr(match.total_runs, match.legal_balls)}</span>
+                        {!teams.isCompleted && teams.battingTeam && (
+                          <>
+                            <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">
+                              {teams.battingTeam} BATTING
+                            </span>
+                            {teams.bowlingTeam && (
+                              <span className="text-[11px] normal-case text-slate-300">
+                                {teams.bowlingTeam} bowling
+                              </span>
+                            )}
+                          </>
+                        )}
+                      </div>
+                      <div
+                        aria-label={`${teams.battingTeam} ${teams.isCompleted ? '' : 'batting, '}${match.total_runs} for ${match.wickets} in ${formatOvers(match.legal_balls)} overs`}
+                        className="mt-1 text-2xl font-bold text-white sm:text-3xl"
+                      >
+                        <span className="text-emerald-400">{teams.battingTeam}</span>{' '}
+                        {match.total_runs}/{match.wickets}{' '}
+                        <span className="text-sm font-normal text-slate-300 sm:text-base">
+                          ({formatOvers(match.legal_balls)} ov)
+                        </span>
+                      </div>
                     </div>
-                    <div className="font-semibold text-amber-300">
-                      Target: {match.target}
-                    </div>
+                    {match.target !== null && (
+                      <div className="text-left text-xs text-slate-300 sm:text-right">
+                        <div>
+                          {teams.firstInningsTeam} 1st Inn: {match.first_innings_runs}/{match.first_innings_wickets}
+                        </div>
+                        <div className="font-semibold text-amber-300">
+                          Target: {match.target}
+                        </div>
+                      </div>
+                    )}
                   </div>
-                )}
-              </div>
-              {match.result && (
-                <div
-                  role="status"
-                  aria-live="polite"
-                  className="mt-2 rounded bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-300"
-                >
-                  {match.result}
+                  {match.result && (
+                    <div
+                      role="status"
+                      aria-live="polite"
+                      className="mt-2 rounded bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-300"
+                    >
+                      {match.result}
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
+              );
+            })()
           ) : (
             <div
               role="status"
