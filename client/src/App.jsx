@@ -19,6 +19,13 @@ import AskPanel from './components/AskPanel';
 import AuthModal from './components/AuthModal';
 import AdminControls from './components/AdminControls';
 import InningsSummaryCard from './components/InningsSummaryCard';
+import {
+  getNotificationPermission,
+  isWicketAlertSupported,
+  loadWicketAlertsEnabled,
+  saveWicketAlertsEnabled,
+  showWicketNotification,
+} from './utils/wicketAlerts';
 
 const MATCH_ID = 'demo';
 const TABS = [
@@ -64,10 +71,62 @@ export default function App() {
   const [matchFetchError, setMatchFetchError] = useState('');
   const [panelsLoading, setPanelsLoading] = useState(true);
   const [panelsFetchError, setPanelsFetchError] = useState('');
+  const [alertsEnabled, setAlertsEnabled] = useState(() =>
+    loadWicketAlertsEnabled()
+  );
+  const [alertsDeniedNote, setAlertsDeniedNote] = useState(false);
 
   const lastSeqRef = useRef(0);
+  const alertsEnabledRef = useRef(alertsEnabled);
+  const lastNotifiedWicketSeqRef = useRef(0);
   const authTriggerRef = useRef(null);
   const tabRefs = useRef({});
+
+  useEffect(() => {
+    alertsEnabledRef.current = alertsEnabled;
+  }, [alertsEnabled]);
+
+  async function handleToggleWicketAlerts() {
+    if (!isWicketAlertSupported()) return;
+
+    if (alertsEnabled) {
+      setAlertsEnabled(false);
+      saveWicketAlertsEnabled(false);
+      setAlertsDeniedNote(false);
+      return;
+    }
+
+    const currentPerm = getNotificationPermission();
+    if (currentPerm === 'granted') {
+      setAlertsEnabled(true);
+      saveWicketAlertsEnabled(true);
+      setAlertsDeniedNote(false);
+      return;
+    }
+
+    if (currentPerm === 'denied') {
+      setAlertsEnabled(false);
+      saveWicketAlertsEnabled(false);
+      setAlertsDeniedNote(true);
+      return;
+    }
+
+    try {
+      const perm = await Notification.requestPermission();
+      if (perm === 'granted') {
+        setAlertsEnabled(true);
+        saveWicketAlertsEnabled(true);
+        setAlertsDeniedNote(false);
+      } else {
+        setAlertsEnabled(false);
+        saveWicketAlertsEnabled(false);
+        setAlertsDeniedNote(perm === 'denied');
+      }
+    } catch {
+      setAlertsEnabled(false);
+      saveWicketAlertsEnabled(false);
+    }
+  }
 
   function handleDisplayNameChange(name) {
     setDisplayName(name);
@@ -264,20 +323,51 @@ export default function App() {
           }
           setCachedAt(Date.now());
 
+          const snapMaxSeq =
+            incoming.length > 0
+              ? incoming[incoming.length - 1].seq
+              : msg.match?.last_seq || 0;
           if (incoming.length > 0) {
             lastSeqRef.current = incoming[incoming.length - 1].seq;
           } else {
             lastSeqRef.current = msg.match?.last_seq || 0;
           }
           if (msg.reset) {
+            lastNotifiedWicketSeqRef.current = snapMaxSeq;
             setResolutionBanner(null);
             setInningsSummaries([]);
             setResetNonce((n) => n + 1);
             refreshPredictionsAndChat();
+          } else {
+            lastNotifiedWicketSeqRef.current = Math.max(
+              lastNotifiedWicketSeqRef.current,
+              snapMaxSeq
+            );
           }
         } else if (msg.type === 'ball') {
           setMatch(msg.match);
           if (msg.ball) {
+            const ballSeq = Number(msg.ball.seq) || 0;
+            if (
+              alertsEnabledRef.current &&
+              isWicketAlertSupported() &&
+              Notification.permission === 'granted' &&
+              Boolean(msg.ball.is_wicket) &&
+              ballSeq > lastNotifiedWicketSeqRef.current
+            ) {
+              lastNotifiedWicketSeqRef.current = ballSeq;
+              const { battingTeam } = resolveMatchTeams(msg.match);
+              const overLabel = formatBallOversLabel(
+                msg.ball.over_num,
+                msg.ball.ball_in_over
+              );
+              showWicketNotification({
+                match: msg.match,
+                ball: msg.ball,
+                battingTeam,
+                overLabel,
+              });
+            }
             lastSeqRef.current = Math.max(lastSeqRef.current, msg.ball.seq);
             setBalls((prev) => {
               if (prev.some((b) => b.seq === msg.ball.seq)) return prev;
@@ -306,6 +396,7 @@ export default function App() {
           setMatch(msg.match);
           setBalls([]);
           lastSeqRef.current = 0;
+          lastNotifiedWicketSeqRef.current = 0;
           setResolutionBanner(null);
           setInningsSummaries([]);
           setResetNonce((n) => n + 1);
@@ -419,6 +510,39 @@ export default function App() {
               {isOffline ? '● Offline' : wsConnected ? '● Live WS' : '○ Reconnecting'}
             </span>
 
+            {isWicketAlertSupported() && (() => {
+              const perm = getNotificationPermission();
+              const isBlocked = perm === 'denied';
+              return (
+                <button
+                  type="button"
+                  onClick={handleToggleWicketAlerts}
+                  disabled={isBlocked}
+                  aria-pressed={alertsEnabled}
+                  aria-label={
+                    isBlocked
+                      ? 'Wicket alerts blocked in browser settings'
+                      : alertsEnabled
+                      ? 'Disable open-tab wicket alerts'
+                      : 'Enable open-tab wicket alerts'
+                  }
+                  className={`min-h-[36px] shrink-0 rounded-md border px-2.5 text-xs font-medium transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400 ${
+                    isBlocked
+                      ? 'cursor-not-allowed border-slate-800 bg-slate-900 text-slate-500'
+                      : alertsEnabled
+                      ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
+                      : 'border-slate-700 bg-slate-800 text-slate-200 hover:border-emerald-500/60 hover:text-white'
+                  }`}
+                >
+                  {isBlocked
+                    ? 'Alerts Blocked'
+                    : alertsEnabled
+                    ? 'Alerts On'
+                    : 'Alerts Off'}
+                </button>
+              );
+            })()}
+
             {authUser ? (
               <div className="flex items-center gap-2">
                 <span className="max-w-[120px] truncate text-xs font-medium text-slate-200">
@@ -471,6 +595,16 @@ export default function App() {
           </div>
         </div>
       </header>
+
+      {alertsDeniedNote && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="border-b border-amber-500/30 bg-amber-950/40 px-4 py-1.5 text-center text-xs text-amber-200"
+        >
+          Notifications blocked in browser settings
+        </div>
+      )}
 
       {isOffline && (
         <div
