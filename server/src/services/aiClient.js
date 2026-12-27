@@ -1,6 +1,7 @@
-const DEFAULT_AI_TIMEOUT_MS = 4000;
+const DEFAULT_AI_TIMEOUT_MS = 8000;
 const GROQ_BASE_URL = 'https://api.groq.com/openai/v1';
 const DEFAULT_GROQ_MODEL = 'openai/gpt-oss-20b';
+const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 
 let cachedGeminiKey = '';
 let cachedGeminiClient = null;
@@ -41,24 +42,24 @@ function getProviderCandidates() {
   if (geminiKey) all.push({ provider: 'gemini', apiKey: geminiKey });
   if (openAiKey) all.push({ provider: 'openai', apiKey: openAiKey });
 
+  if (all.length === 0) {
+    console.warn('No AI providers configured (GROQ_API_KEY, GEMINI_API_KEY, OPENAI_API_KEY missing).');
+    return [];
+  }
+
   if (!explicit) {
     return all;
   }
 
-  if (explicit !== 'groq' && explicit !== 'gemini' && explicit !== 'openai') {
-    console.warn(
-      `Unknown AI_PROVIDER "${explicit}". Expected "groq", "gemini", or "openai".`
-    );
-    return [];
-  }
+  const allowFallback =
+    (process.env.AI_FALLBACK_ENABLED || 'true').trim().toLowerCase() !== 'false';
 
   const primary = all.filter((c) => c.provider === explicit);
   if (primary.length === 0) {
-    return [];
+    console.warn(`AI_PROVIDER="${explicit}" is unavailable or missing its API key.`);
+    return allowFallback ? all : [];
   }
 
-  const allowFallback =
-    (process.env.AI_FALLBACK_ENABLED || 'true').trim().toLowerCase() !== 'false';
   const backup = allowFallback ? all.filter((c) => c.provider !== explicit) : [];
   return [...primary, ...backup];
 }
@@ -86,11 +87,19 @@ function buildGroqPayload({
   };
 
   if (jsonMode) {
-    payload.reasoning_format = 'hidden';
     payload.response_format = { type: 'json_object' };
   }
 
   return payload;
+}
+
+async function readErrorSnippet(res) {
+  try {
+    const raw = await res.text();
+    return raw.replace(/\s+/g, ' ').trim().slice(0, 300);
+  } catch {
+    return '';
+  }
 }
 
 async function callGroq({
@@ -126,13 +135,19 @@ async function callGroq({
     });
 
     if (!res.ok) {
-      throw new Error(`Groq HTTP ${res.status}`);
+      const snippet = await readErrorSnippet(res);
+      const err = new Error(`Groq HTTP ${res.status}${snippet ? `: ${snippet}` : ''}`);
+      err.shortReason = `groq_http_${res.status}`;
+      throw err;
     }
 
     const data = await res.json();
-    const text = data?.choices?.[0]?.message?.content;
+    const choice = data?.choices?.[0];
+    const text = choice?.message?.content;
     if (typeof text !== 'string' || !text.trim()) {
-      return null;
+      const finishReason = choice?.finish_reason || 'unknown';
+      console.warn(`Groq returned empty content (finish_reason=${finishReason})`);
+      return { empty: true, reason: 'groq_empty_response' };
     }
     return { text: text.trim(), source: 'groq' };
   } finally {
@@ -172,13 +187,19 @@ async function callOpenAI({
     });
 
     if (!res.ok) {
-      throw new Error(`OpenAI HTTP ${res.status}`);
+      const snippet = await readErrorSnippet(res);
+      const err = new Error(`OpenAI HTTP ${res.status}${snippet ? `: ${snippet}` : ''}`);
+      err.shortReason = `openai_http_${res.status}`;
+      throw err;
     }
 
     const data = await res.json();
-    const text = data?.choices?.[0]?.message?.content;
+    const choice = data?.choices?.[0];
+    const text = choice?.message?.content;
     if (typeof text !== 'string' || !text.trim()) {
-      return null;
+      const finishReason = choice?.finish_reason || 'unknown';
+      console.warn(`OpenAI returned empty content (finish_reason=${finishReason})`);
+      return { empty: true, reason: 'openai_empty_response' };
     }
     return { text: text.trim(), source: 'openai' };
   } finally {
@@ -194,10 +215,7 @@ async function callGemini({
   timeoutMs,
   apiKey,
 }) {
-  const model = (process.env.GEMINI_MODEL || '').trim();
-  if (!model) {
-    return null;
-  }
+  const model = (process.env.GEMINI_MODEL || '').trim() || DEFAULT_GEMINI_MODEL;
 
   const ai = getGeminiClient(apiKey);
   const controller = new AbortController();
@@ -226,7 +244,9 @@ async function callGemini({
     const text =
       response && typeof response.text === 'string' ? response.text.trim() : '';
     if (!text) {
-      return null;
+      const finishReason = response?.candidates?.[0]?.finishReason || 'unknown';
+      console.warn(`Gemini returned empty text (finishReason=${finishReason})`);
+      return { empty: true, reason: 'gemini_empty_response' };
     }
     return { text, source: 'gemini' };
   } finally {
@@ -238,10 +258,9 @@ async function callGemini({
 }
 
 /**
- * Generates plain text from the configured AI provider (Groq, Gemini, or OpenAI),
- * returning { text, source } or null if unconfigured, timed out, or failed.
+ * Generates plain text from configured AI providers with failover and diagnostic reason.
  */
-async function generateText({
+async function generateTextWithMeta({
   systemPrompt,
   userPrompt,
   maxTokens = 200,
@@ -251,10 +270,11 @@ async function generateText({
 }) {
   const candidates = getProviderCandidates();
   if (candidates.length === 0) {
-    return null;
+    return { text: null, source: null, fallbackReason: 'no_providers_configured' };
   }
 
   const effectiveTimeout = resolveTimeoutMs(timeoutMs);
+  let lastReason = 'ai_unavailable';
 
   for (const { provider, apiKey, baseURL } of candidates) {
     try {
@@ -290,20 +310,45 @@ async function generateText({
         });
       }
 
-      if (result) {
-        return result;
+      if (result && result.text) {
+        return { text: result.text, source: result.source, fallbackReason: null };
+      }
+      if (result && result.reason) {
+        lastReason = result.reason;
       }
     } catch (err) {
-      console.warn(`AI generateText (${provider}) failed:`, err.message);
+      const msg = err?.message || String(err);
+      console.warn(`AI generateText (${provider}) failed:`, msg);
+      if (err?.shortReason) {
+        lastReason = err.shortReason;
+      } else if (err?.name === 'AbortError' || /timed out/i.test(msg)) {
+        lastReason = `${provider}_timeout`;
+      } else {
+        lastReason = `${provider}_error`;
+      }
     }
   }
 
-  return null;
+  return { text: null, source: null, fallbackReason: lastReason };
+}
+
+/**
+ * Generates plain text from the configured AI provider (Groq, Gemini, or OpenAI),
+ * returning { text, source } or null if unconfigured, timed out, or failed.
+ */
+async function generateText(options) {
+  const res = await generateTextWithMeta(options);
+  if (!res.text) {
+    return null;
+  }
+  return { text: res.text, source: res.source };
 }
 
 module.exports = {
+  DEFAULT_GEMINI_MODEL,
   GROQ_BASE_URL,
   generateText,
+  generateTextWithMeta,
   getProviderCandidates,
   buildGroqPayload,
 };

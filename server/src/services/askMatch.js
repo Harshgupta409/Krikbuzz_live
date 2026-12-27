@@ -1,5 +1,5 @@
 const { getMatchSnapshotStats } = require('./matchStats');
-const { generateText } = require('./aiClient');
+const { generateTextWithMeta } = require('./aiClient');
 
 function buildStatsSummary(stats) {
   return {
@@ -166,6 +166,7 @@ async function answerMatchQuestion({ matchId, question }) {
       answer: 'No balls have been bowled yet in this match.',
       source: 'sql_fallback',
       grounded: true,
+      fallbackReason: 'no_balls_bowled',
       statsSummary,
     };
   }
@@ -179,7 +180,7 @@ async function answerMatchQuestion({ matchId, question }) {
     'Keep the answer concise (2-4 sentences, plain text, no markdown tables).',
   ].join(' ');
 
-  const aiRes = await generateText({
+  const aiRes = await generateTextWithMeta({
     systemPrompt,
     userPrompt: `Question: ${question}\n\nVerified match JSON: ${JSON.stringify(stats)}`,
     maxTokens: 220,
@@ -190,15 +191,20 @@ async function answerMatchQuestion({ matchId, question }) {
     return {
       answer: aiRes.text,
       source: aiRes.source,
+      provider: aiRes.source,
       grounded: true,
       statsSummary,
     };
   }
 
+  const fallbackReason = aiRes?.fallbackReason || 'ai_unavailable';
+  console.warn(`Ask falling back to sql_fallback (${matchId}): ${fallbackReason}`);
+
   return {
     answer: buildDeterministicAnswer(question, stats),
     source: 'sql_fallback',
     grounded: true,
+    fallbackReason,
     statsSummary,
   };
 }
