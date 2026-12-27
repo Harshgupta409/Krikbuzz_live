@@ -43,6 +43,8 @@ export default function PredictPanel({
   matchId,
   userId,
   displayName,
+  authToken,
+  onRequireAuth,
   predState,
   onPredictionPlaced,
   resolutionBanner,
@@ -60,12 +62,20 @@ export default function PredictPanel({
 
   async function handlePick(choice) {
     if (!openOverNum || currentPick || submitting || isOffline) return;
+    if (!authToken) {
+      setError('Please log in to submit predictions.');
+      if (onRequireAuth) onRequireAuth();
+      return;
+    }
     setError('');
     setSubmitting(true);
     try {
       const res = await fetch(`${API_BASE}/api/matches/${matchId}/predictions`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
         body: JSON.stringify({
           innings,
           overNum: openOverNum,

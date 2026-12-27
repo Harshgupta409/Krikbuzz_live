@@ -1,4 +1,5 @@
 const express = require('express');
+const { optionalAuth } = require('../middleware/auth');
 const { checkAskRateLimit } = require('../services/rateLimiter');
 const { answerMatchQuestion } = require('../services/askMatch');
 
@@ -12,13 +13,9 @@ function sanitizeQuestion(raw) {
     .trim();
 }
 
-router.post('/:id/ask', async (req, res) => {
+router.post('/:id/ask', optionalAuth, async (req, res) => {
   const { id } = req.params;
-  const { userId, question } = req.body || {};
-
-  if (typeof userId !== 'string' || !userId.trim()) {
-    return res.status(400).json({ error: 'userId is required' });
-  }
+  const { question } = req.body || {};
 
   const cleanQuestion = sanitizeQuestion(question);
   if (cleanQuestion.length < 3 || cleanQuestion.length > 300) {
@@ -27,9 +24,13 @@ router.post('/:id/ask', async (req, res) => {
       .json({ error: 'question must be between 3 and 300 characters' });
   }
 
+  const rateKey = req.user?.id
+    ? String(req.user.id)
+    : req.ip || 'anonymous';
+
   try {
     const rate = checkAskRateLimit({
-      userId: userId.trim(),
+      userId: rateKey,
       ip: req.ip,
     });
     if (!rate.allowed) {

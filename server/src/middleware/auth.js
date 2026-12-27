@@ -20,6 +20,25 @@ function requireAuth(req, res, next) {
 }
 
 /**
+ * Attaches req.user if a valid Bearer JWT is present; otherwise continues with req.user = null.
+ */
+function optionalAuth(req, res, next) {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    req.user = null;
+    return next();
+  }
+
+  const token = authHeader.slice(7);
+  try {
+    req.user = jwt.verify(token, process.env.JWT_SECRET);
+  } catch {
+    req.user = null;
+  }
+  return next();
+}
+
+/**
  * Ensures the authenticated user has the admin role.
  */
 function requireAdmin(req, res, next) {
@@ -31,5 +50,6 @@ function requireAdmin(req, res, next) {
 
 module.exports = {
   requireAuth,
+  optionalAuth,
   requireAdmin,
 };

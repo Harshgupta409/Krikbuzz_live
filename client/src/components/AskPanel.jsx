@@ -31,7 +31,7 @@ function formatSpeechError(code) {
   }
 }
 
-export default function AskPanel({ matchId, userId, resetNonce, isOffline }) {
+export default function AskPanel({ matchId, userId, authToken, resetNonce, isOffline }) {
   const [question, setQuestion] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -164,9 +164,13 @@ export default function AskPanel({ matchId, userId, resetNonce, isOffline }) {
     setLoading(true);
 
     try {
+      const headers = { 'Content-Type': 'application/json' };
+      if (authToken) {
+        headers.Authorization = `Bearer ${authToken}`;
+      }
       const res = await fetch(`${API_BASE}/api/matches/${matchId}/ask`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({ userId, question: trimmed }),
       });
       const data = await res.json();

@@ -144,9 +144,12 @@ export default function App() {
       return;
     }
     try {
+      const token = getStoredAuthToken();
+      const predHeaders = token ? { Authorization: `Bearer ${token}` } : undefined;
       const [pRes, cRes] = await Promise.all([
         fetch(
-          `${API_BASE}/api/matches/${MATCH_ID}/predictions?userId=${encodeURIComponent(userId)}`
+          `${API_BASE}/api/matches/${MATCH_ID}/predictions?userId=${encodeURIComponent(userId)}`,
+          { headers: predHeaders }
         ),
         fetch(`${API_BASE}/api/matches/${MATCH_ID}/chat`),
       ]);
@@ -685,6 +688,8 @@ export default function App() {
                 matchId={MATCH_ID}
                 userId={userId}
                 displayName={displayName}
+                authToken={authToken}
+                onRequireAuth={() => setAuthModalMode('login')}
                 predState={predState}
                 onPredictionPlaced={handlePredictionPlaced}
                 resolutionBanner={resolutionBanner}
@@ -699,6 +704,8 @@ export default function App() {
                 matchId={MATCH_ID}
                 userId={userId}
                 displayName={displayName}
+                authToken={authToken}
+                onRequireAuth={() => setAuthModalMode('login')}
                 onDisplayNameChange={handleDisplayNameChange}
                 messages={chatMessages}
                 isOffline={isOffline}
@@ -711,6 +718,7 @@ export default function App() {
               <AskPanel
                 matchId={MATCH_ID}
                 userId={userId}
+                authToken={authToken}
                 resetNonce={resetNonce}
                 isOffline={isOffline}
               />

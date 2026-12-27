@@ -5,6 +5,8 @@ export default function ChatPanel({
   matchId,
   userId,
   displayName,
+  authToken,
+  onRequireAuth,
   onDisplayNameChange,
   messages,
   isOffline,
@@ -19,13 +21,21 @@ export default function ChatPanel({
     e.preventDefault();
     const trimmed = text.trim();
     if (!trimmed || sending || isOffline) return;
+    if (!authToken) {
+      setError('Please log in to send chat messages.');
+      if (onRequireAuth) onRequireAuth();
+      return;
+    }
     setError('');
     setSending(true);
 
     try {
       const res = await fetch(`${API_BASE}/api/matches/${matchId}/chat`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
         body: JSON.stringify({
           userId,
           displayName,

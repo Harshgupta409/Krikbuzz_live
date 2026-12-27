@@ -114,13 +114,16 @@ async function main() {
     return { http: `${res.status}/404` };
   });
 
-  await runCheck(`GET /api/matches/${MATCH_ID}/balls`, async () => {
-    const { res, data } = await jsonFetch(`/api/matches/${MATCH_ID}/balls?afterSeq=0&limit=10`);
+  await runCheck(`GET /api/matches/${MATCH_ID}/balls?since=0`, async () => {
+    const { res, data } = await jsonFetch(`/api/matches/${MATCH_ID}/balls?since=0`);
     assert(res.status === 200 && Array.isArray(data.balls), `Status ${res.status}`);
-    return { http: res.status };
+    for (let i = 1; i < data.balls.length; i++) {
+      assert(data.balls[i].seq > data.balls[i - 1].seq, 'Expected strictly ascending seq');
+    }
+    return { http: res.status, note: `${data.balls.length} balls` };
   });
 
-  // 4. Admin control (pause / tick / resume)
+  // 4. Admin control (pause / tick / resume / simulate)
   await runCheck('POST /api/matches/:id/pause (401/403/200)', async () => {
     const noAuth = await jsonFetch(`/api/matches/${MATCH_ID}/pause`, { method: 'POST' });
     assert(noAuth.res.status === 401, `Expected 401, got ${noAuth.res.status}`);
@@ -134,6 +137,34 @@ async function main() {
       headers: { Authorization: `Bearer ${adminToken}` },
     });
     assert(admAuth.res.status === 200 && admAuth.data.match?.status === 'paused', `Expected 200, got ${admAuth.res.status}`);
+    return { http: '401/403/200' };
+  });
+
+  await runCheck('POST /api/matches/:id/simulate (401/403/200)', async () => {
+    const noAuth = await jsonFetch(`/api/matches/${MATCH_ID}/simulate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'tick' }),
+    });
+    assert(noAuth.res.status === 401, `Expected 401, got ${noAuth.res.status}`);
+    const fanAuth = await jsonFetch(`/api/matches/${MATCH_ID}/simulate`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${fanToken}`,
+      },
+      body: JSON.stringify({ action: 'tick' }),
+    });
+    assert(fanAuth.res.status === 403, `Expected 403, got ${fanAuth.res.status}`);
+    const admAuth = await jsonFetch(`/api/matches/${MATCH_ID}/simulate`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`,
+      },
+      body: JSON.stringify({ action: 'tick' }),
+    });
+    assert(admAuth.res.status === 200 && admAuth.data.ball && admAuth.data.match, `Expected 200, got ${admAuth.res.status}`);
     return { http: '401/403/200' };
   });
 
@@ -162,147 +193,192 @@ async function main() {
     });
   }
 
-  // 5. Predictions
-  await runCheck('GET & POST /api/matches/:id/predictions (happy + 400 + 409)', async () => {
-    const { res, data } = await jsonFetch(`/api/matches/${MATCH_ID}/predictions?userId=${encodeURIComponent(userIdA)}`);
+  // 5. Predictions & Leaderboard
+  await runCheck('GET /api/matches/:id/leaderboard', async () => {
+    const { res, data } = await jsonFetch(`/api/matches/${MATCH_ID}/leaderboard`);
+    assert(res.status === 200 && Array.isArray(data.leaderboard), `Status ${res.status}`);
+    return { http: res.status };
+  });
+
+  await runCheck('GET & POST /api/matches/:id/predictions (401 + 201 + 400 + 409)', async () => {
+    const { res, data } = await jsonFetch(`/api/matches/${MATCH_ID}/predictions`, {
+      headers: { Authorization: `Bearer ${fanToken}` },
+    });
     assert(res.status === 200 && Array.isArray(data.leaderboard) && data.stats, `GET status ${res.status}`);
+
+    const noAuth = await jsonFetch(`/api/matches/${MATCH_ID}/predictions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ innings: data.innings, over: data.openOverNum || 1, bucket: '6-10' }),
+    });
+    assert(noAuth.res.status === 401, `Expected 401 without token, got ${noAuth.res.status}`);
 
     // Negative: invalid questionType -> 400
     const badType = await jsonFetch(`/api/matches/${MATCH_ID}/predictions`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${fanToken}`,
+      },
       body: JSON.stringify({
         innings: data.innings,
-        overNum: data.openOverNum || 1,
-        userId: userIdA,
+        over: data.openOverNum || 1,
         questionType: 'wicket',
-        choice: 'yes',
+        bucket: 'yes',
       }),
     });
     assert(badType.res.status === 400, `Expected 400 for wicket, got ${badType.res.status}`);
 
-    // Negative: missing userId -> 400
-    const badUser = await jsonFetch(`/api/matches/${MATCH_ID}/predictions`, {
+    // Negative: invalid bucket -> 400
+    const badBucket = await jsonFetch(`/api/matches/${MATCH_ID}/predictions`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${fanToken}`,
+      },
       body: JSON.stringify({
         innings: data.innings,
-        overNum: data.openOverNum || 1,
-        userId: '  ',
-        choice: '6-10',
+        over: data.openOverNum || 1,
+        bucket: '99-100',
       }),
     });
-    assert(badUser.res.status === 400, `Expected 400 for blank userId, got ${badUser.res.status}`);
+    assert(badBucket.res.status === 400, `Expected 400 for invalid bucket, got ${badBucket.res.status}`);
 
     if (data.openOverNum !== null) {
       const p1 = await jsonFetch(`/api/matches/${MATCH_ID}/predictions`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${fanToken}`,
+        },
         body: JSON.stringify({
           innings: data.innings,
-          overNum: data.openOverNum,
-          userId: userIdA,
-          displayName: 'Contract Fan',
-          choice: '6-10',
+          over: data.openOverNum,
+          bucket: '6-10',
         }),
       });
       assert(p1.res.status === 201 && p1.data.prediction, `Expected 201, got ${p1.res.status}`);
 
       const pDup = await jsonFetch(`/api/matches/${MATCH_ID}/predictions`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${fanToken}`,
+        },
         body: JSON.stringify({
           innings: data.innings,
-          overNum: data.openOverNum,
-          userId: userIdA,
-          displayName: 'Contract Fan',
-          choice: '11-15',
+          over: data.openOverNum,
+          bucket: '11-15',
         }),
       });
       assert(pDup.res.status === 409, `Expected 409 on duplicate, got ${pDup.res.status}`);
-      return { http: '200/201/400/409' };
+      return { http: '401/201/400/409' };
     }
-    return { http: '200/400', note: 'openOverNum was null (end of innings/match)' };
+    return { http: '401/200/400', note: 'openOverNum was null (end of innings/match)' };
   });
 
   // 6. Chat
-  await runCheck('GET & POST /api/matches/:id/chat (happy + 400 + 422 + 429)', async () => {
+  await runCheck('GET & POST /api/matches/:id/chat (401 + 201 + 422 + 429)', async () => {
     const getRes = await jsonFetch(`/api/matches/${MATCH_ID}/chat?limit=20`);
     assert(getRes.res.status === 200 && Array.isArray(getRes.data.messages), `GET status ${getRes.res.status}`);
 
-    const badUser = await jsonFetch(`/api/matches/${MATCH_ID}/chat`, {
+    const noAuth = await jsonFetch(`/api/matches/${MATCH_ID}/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ userId: '', message: 'Hello' }),
+      body: JSON.stringify({ text: 'Hello without token' }),
     });
-    assert(badUser.res.status === 400, `Expected 400 blank userId, got ${badUser.res.status}`);
+    assert(noAuth.res.status === 401, `Expected 401 without token, got ${noAuth.res.status}`);
 
     const linkSpam = await jsonFetch(`/api/matches/${MATCH_ID}/chat`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ userId: userIdB, message: 'Visit https://spam.example.com' }),
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`,
+      },
+      body: JSON.stringify({ text: 'Visit https://spam.example.com' }),
     });
     assert(linkSpam.res.status === 422, `Expected 422 link spam, got ${linkSpam.res.status}`);
 
     for (let i = 1; i <= 5; i++) {
       const ok = await jsonFetch(`/api/matches/${MATCH_ID}/chat`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId: userIdA, displayName: 'Contract Fan', message: `What a match! #${i}` }),
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${fanToken}`,
+        },
+        body: JSON.stringify({ text: `What a match! #${i}` }),
       });
       assert(ok.res.status === 201 && ok.data.message?.id, `Expected 201 on msg #${i}, got ${ok.res.status}`);
     }
 
     const sixth = await jsonFetch(`/api/matches/${MATCH_ID}/chat`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ userId: userIdA, displayName: 'Contract Fan', message: 'Sixth message!' }),
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${fanToken}`,
+      },
+      body: JSON.stringify({ text: 'Sixth message!' }),
     });
     assert(sixth.res.status === 429, `Expected 429 on 6th message, got ${sixth.res.status}`);
     assert(Boolean(sixth.res.headers.get('retry-after')), 'Expected Retry-After header on 429');
-    return { http: '200/201/400/422/429' };
+    return { http: '401/201/422/429' };
   });
 
-  // 7. Ask
-  await runCheck('POST /api/matches/:id/ask (happy + 400 + 404 + 429)', async () => {
-    const badUser = await jsonFetch(`/api/matches/${MATCH_ID}/ask`, {
+  // 7. Ask (works with and without Bearer token, no userId in body)
+  await runCheck('POST /api/matches/:id/ask (anon + auth + 400 + 404 + 429)', async () => {
+    const anonOk = await jsonFetch(`/api/matches/${MATCH_ID}/ask`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ userId: ' ', question: 'Who is batting?' }),
+      body: JSON.stringify({ question: 'Who is the top run scorer?' }),
     });
-    assert(badUser.res.status === 400, `Expected 400 blank userId, got ${badUser.res.status}`);
+    assert(
+      anonOk.res.status === 200 && anonOk.data.grounded === true && anonOk.data.statsSummary && typeof anonOk.data.answer === 'string',
+      `Expected grounded 200 (anon), got ${anonOk.res.status}`
+    );
+
+    const authOk = await jsonFetch(`/api/matches/${MATCH_ID}/ask`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${fanToken}`,
+      },
+      body: JSON.stringify({ question: 'Who is the top bowler?' }),
+    });
+    assert(
+      authOk.res.status === 200 && authOk.data.grounded === true && typeof authOk.data.answer === 'string',
+      `Expected grounded 200 (auth), got ${authOk.res.status}`
+    );
+
+    const cool = await jsonFetch(`/api/matches/${MATCH_ID}/ask`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${fanToken}`,
+      },
+      body: JSON.stringify({ question: 'Current run rate?' }),
+    });
+    if (cool.res.status === 429) {
+      assert(Boolean(cool.res.headers.get('retry-after')), 'Expected Retry-After header on 429');
+    }
 
     const shortQ = await jsonFetch(`/api/matches/${MATCH_ID}/ask`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ userId: userIdC, question: 'hi' }),
+      body: JSON.stringify({ question: 'hi' }),
     });
     assert(shortQ.res.status === 400, `Expected 400 short question, got ${shortQ.res.status}`);
 
     const missing = await jsonFetch('/api/matches/nonexistent-match-999/ask', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ userId: userIdC, question: 'Who is batting?' }),
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`,
+      },
+      body: JSON.stringify({ question: 'Who is batting?' }),
     });
     assert(missing.res.status === 404, `Expected 404 missing match, got ${missing.res.status}`);
 
-    const ok = await jsonFetch(`/api/matches/${MATCH_ID}/ask`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ userId: userIdA, question: 'Who is the top run scorer?' }),
-    });
-    assert(
-      ok.res.status === 200 && ok.data.grounded === true && ok.data.statsSummary && typeof ok.data.answer === 'string',
-      `Expected grounded 200, got ${ok.res.status}`
-    );
-
-    const cool = await jsonFetch(`/api/matches/${MATCH_ID}/ask`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ userId: userIdA, question: 'Current run rate?' }),
-    });
     if (cool.res.status === 429) {
-      assert(Boolean(cool.res.headers.get('retry-after')), 'Expected Retry-After header on 429');
       return { http: '200/400/404/429' };
     }
     return { http: '200/400/404', note: 'ASK_COOLDOWN_MS=0 (429 skipped)' };

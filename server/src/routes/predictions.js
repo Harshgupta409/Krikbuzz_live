@@ -1,5 +1,6 @@
 const express = require('express');
 const { pool } = require('../db');
+const { requireAuth, optionalAuth } = require('../middleware/auth');
 const {
   getOpenOverNum,
   placePrediction,
@@ -11,9 +12,13 @@ const { broadcastToMatch } = require('../services/wsHub');
 
 const router = express.Router();
 
-router.get('/:id/predictions', async (req, res) => {
+router.get('/:id/predictions', optionalAuth, async (req, res) => {
   const { id } = req.params;
-  const userId = req.query.userId ? String(req.query.userId).trim() : '';
+  const userId = req.user?.id
+    ? String(req.user.id)
+    : req.query.userId
+    ? String(req.query.userId).trim()
+    : '';
 
   try {
     const matchRes = await pool.query('SELECT * FROM matches WHERE id = $1', [id]);
@@ -43,26 +48,47 @@ router.get('/:id/predictions', async (req, res) => {
   }
 });
 
-router.post('/:id/predictions', async (req, res) => {
+router.get('/:id/leaderboard', async (req, res) => {
+  const { id } = req.params;
+  try {
+    const matchRes = await pool.query('SELECT id FROM matches WHERE id = $1', [id]);
+    if (matchRes.rows.length === 0) {
+      return res.status(404).json({ error: 'Match not found' });
+    }
+    const leaderboard = await getLeaderboard(id);
+    return res.json({ matchId: id, leaderboard });
+  } catch (err) {
+    console.error('Get leaderboard error:', err);
+    return res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+router.post('/:id/predictions', requireAuth, async (req, res) => {
   const { id } = req.params;
   const {
     innings,
     overNum,
-    userId,
+    over,
     displayName,
     questionType = 'runs',
     choice,
+    bucket,
   } = req.body || {};
+
+  const effectiveOverNum = overNum !== undefined ? overNum : over;
+  const effectiveChoice = choice !== undefined ? choice : bucket;
+  const authUserId = String(req.user.id);
+  const authDisplayName = req.user.name || displayName;
 
   try {
     const prediction = await placePrediction({
       matchId: id,
       innings,
-      overNum,
-      userId,
-      displayName,
+      overNum: effectiveOverNum,
+      userId: authUserId,
+      displayName: authDisplayName,
       questionType,
-      choice,
+      choice: effectiveChoice,
     });
 
     const [stats, leaderboard] = await Promise.all([

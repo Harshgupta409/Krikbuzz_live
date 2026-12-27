@@ -1,5 +1,6 @@
 const express = require('express');
 const { pool } = require('../db');
+const { requireAuth } = require('../middleware/auth');
 const { sanitizeDisplayName } = require('../services/predictions');
 const { checkChatRateLimit } = require('../services/rateLimiter');
 const { moderateMessage } = require('../services/moderation');
@@ -38,15 +39,12 @@ router.get('/:id/chat', async (req, res) => {
   }
 });
 
-router.post('/:id/chat', async (req, res) => {
+router.post('/:id/chat', requireAuth, async (req, res) => {
   const { id } = req.params;
-  const { userId, displayName, message } = req.body || {};
+  const { displayName, message, text } = req.body || {};
+  const rawMessage = message !== undefined ? message : text;
 
-  if (!userId || typeof userId !== 'string' || !userId.trim()) {
-    return res.status(400).json({ error: 'userId is required' });
-  }
-
-  if (typeof message !== 'string') {
+  if (typeof rawMessage !== 'string') {
     return res.status(400).json({ error: 'message must be a string' });
   }
 
@@ -56,9 +54,9 @@ router.post('/:id/chat', async (req, res) => {
       return res.status(404).json({ error: 'Match not found' });
     }
 
-    const cleanUserId = userId.trim();
-    const cleanName = sanitizeDisplayName(displayName);
-    const trimmedMessage = message.trim();
+    const cleanUserId = String(req.user.id);
+    const cleanName = sanitizeDisplayName(req.user.name || displayName);
+    const trimmedMessage = rawMessage.trim();
 
     const rate = checkChatRateLimit({
       userId: cleanUserId,
@@ -73,7 +71,7 @@ router.post('/:id/chat', async (req, res) => {
       });
     }
 
-    const mod = await moderateMessage(message);
+    const mod = await moderateMessage(rawMessage);
     const status = mod.allowed ? 'approved' : 'blocked';
 
     const insertRes = await pool.query(
