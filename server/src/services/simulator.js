@@ -6,7 +6,7 @@ const MAX_OVERS = 20;
 const MAX_WICKETS = 10;
 const MAX_OVERS_PER_BOWLER = 4;
 const AUTO_RESET_DELAY_MS = 15000;
-const SIM_TICK_MS = Number(process.env.SIM_TICK_MS) || 4000;
+const SIM_TICK_MS = Number(process.env.SIM_TICK_MS) || 2500;
 
 const LINEUPS = {
   1: {
@@ -458,6 +458,7 @@ async function playNextBall(matchId = 'demo', { allowPaused = false } = {}) {
 
   broadcastToMatch(matchId, {
     type: 'ball',
+    seq: Number(committedBall.seq),
     match: committedMatch,
     ball: committedBall,
   });
@@ -594,19 +595,22 @@ async function resetMatch(matchId = 'demo') {
   return resetRow;
 }
 
-function scheduleNextTick() {
+function scheduleNextTick(delayMs = SIM_TICK_MS) {
   if (!running) return;
   tickTimer = setTimeout(async () => {
     tickTimer = null;
     if (!running) return;
+    const startedAt = Date.now();
     try {
       await playNextBall('demo');
     } catch (err) {
       console.error('Simulator tick error:', err);
     } finally {
-      scheduleNextTick();
+      const elapsed = Date.now() - startedAt;
+      const nextDelay = Math.max(400, SIM_TICK_MS - elapsed);
+      scheduleNextTick(nextDelay);
     }
-  }, SIM_TICK_MS);
+  }, delayMs);
 }
 
 function startSimulator() {

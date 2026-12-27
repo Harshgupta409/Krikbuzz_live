@@ -44,7 +44,10 @@ function safeSend(ws, payload) {
 async function handleConnection(ws, req) {
   const url = new URL(req.url, 'http://localhost');
   const matchId = url.searchParams.get('matchId') || 'demo';
-  const lastSeq = parseLastSeq(url.searchParams.get('lastSeq'));
+  const sinceRaw = url.searchParams.get('since');
+  const lastSeqRaw = url.searchParams.get('lastSeq');
+  const usedSinceParam = sinceRaw !== null;
+  const lastSeq = usedSinceParam ? parseLastSeq(sinceRaw) : parseLastSeq(lastSeqRaw);
 
   ws.isAlive = true;
   ws.matchId = matchId;
@@ -75,44 +78,96 @@ async function handleConnection(ws, req) {
 
     const match = matchRes.rows[0];
     let balls = [];
-    let reset = false;
+    let maxSentSeq = 0;
 
-    if (lastSeq !== null && lastSeq <= match.last_seq) {
-      const ballsRes = await pool.query(
-        'SELECT * FROM balls WHERE match_id = $1 AND seq > $2 ORDER BY seq ASC',
-        [matchId, lastSeq]
-      );
-      balls = ballsRes.rows;
+    if (usedSinceParam && lastSeq !== null) {
+      if (lastSeq <= match.last_seq) {
+        const ballsRes = await pool.query(
+          'SELECT * FROM balls WHERE match_id = $1 AND seq > $2 ORDER BY seq ASC',
+          [matchId, lastSeq]
+        );
+        balls = ballsRes.rows;
+
+        if (ws.readyState !== WebSocket.OPEN) {
+          return;
+        }
+
+        for (const row of balls) {
+          safeSend(ws, {
+            type: 'ball',
+            seq: Number(row.seq),
+            match,
+            ball: row,
+          });
+        }
+        maxSentSeq =
+          balls.length > 0 ? Number(balls[balls.length - 1].seq) : Number(match.last_seq);
+      } else {
+        const ballsRes = await pool.query(
+          'SELECT * FROM balls WHERE match_id = $1 AND seq > 0 ORDER BY seq ASC',
+          [matchId]
+        );
+        balls = ballsRes.rows;
+
+        if (ws.readyState !== WebSocket.OPEN) {
+          return;
+        }
+
+        safeSend(ws, { type: 'match_reset', match });
+        for (const row of balls) {
+          safeSend(ws, {
+            type: 'ball',
+            seq: Number(row.seq),
+            match,
+            ball: row,
+          });
+        }
+        maxSentSeq = balls.length > 0 ? Number(balls[balls.length - 1].seq) : 0;
+      }
     } else {
-      reset = lastSeq !== null && lastSeq > match.last_seq;
-      const ballsRes = await pool.query(
-        `SELECT * FROM (
-           SELECT * FROM balls WHERE match_id = $1 ORDER BY seq DESC LIMIT $2
-         ) sub ORDER BY seq ASC`,
-        [matchId, INITIAL_SNAPSHOT_LIMIT]
-      );
-      balls = ballsRes.rows;
+      let reset = false;
+
+      if (lastSeq !== null && lastSeq <= match.last_seq) {
+        const ballsRes = await pool.query(
+          'SELECT * FROM balls WHERE match_id = $1 AND seq > $2 ORDER BY seq ASC',
+          [matchId, lastSeq]
+        );
+        balls = ballsRes.rows;
+      } else {
+        reset = lastSeq !== null && lastSeq > match.last_seq;
+        const ballsRes = await pool.query(
+          `SELECT * FROM (
+             SELECT * FROM balls WHERE match_id = $1 ORDER BY seq DESC LIMIT $2
+           ) sub ORDER BY seq ASC`,
+          [matchId, INITIAL_SNAPSHOT_LIMIT]
+        );
+        balls = ballsRes.rows;
+      }
+
+      if (ws.readyState !== WebSocket.OPEN) {
+        return;
+      }
+
+      safeSend(ws, {
+        type: 'snapshot',
+        match,
+        balls,
+        reset,
+      });
+
+      maxSentSeq =
+        balls.length > 0 ? Number(balls[balls.length - 1].seq) : Number(match.last_seq);
     }
-
-    if (ws.readyState !== WebSocket.OPEN) {
-      return;
-    }
-
-    safeSend(ws, {
-      type: 'snapshot',
-      match,
-      balls,
-      reset,
-    });
-
-    let maxSentSeq =
-      balls.length > 0 ? balls[balls.length - 1].seq : match.last_seq;
 
     for (const pending of ws.pendingMessages) {
       if (pending.type === 'ball') {
-        if (pending.ball && pending.ball.seq > maxSentSeq) {
-          safeSend(ws, pending);
-          maxSentSeq = pending.ball.seq;
+        const pendingSeq = pending.ball ? Number(pending.ball.seq) : null;
+        if (pendingSeq !== null && pendingSeq > maxSentSeq) {
+          safeSend(ws, {
+            ...pending,
+            seq: pendingSeq,
+          });
+          maxSentSeq = pendingSeq;
         }
       } else {
         safeSend(ws, pending);
