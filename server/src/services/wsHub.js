@@ -81,7 +81,13 @@ async function handleConnection(ws, req) {
     let maxSentSeq = 0;
 
     if (usedSinceParam && lastSeq !== null) {
-      if (lastSeq <= match.last_seq) {
+      const matchLastSeq = Number(match.last_seq);
+      if (lastSeq === matchLastSeq) {
+        if (ws.readyState !== WebSocket.OPEN) {
+          return;
+        }
+        maxSentSeq = matchLastSeq;
+      } else if (lastSeq < matchLastSeq) {
         const ballsRes = await pool.query(
           'SELECT * FROM balls WHERE match_id = $1 AND seq > $2 ORDER BY seq ASC',
           [matchId, lastSeq]
@@ -101,7 +107,7 @@ async function handleConnection(ws, req) {
           });
         }
         maxSentSeq =
-          balls.length > 0 ? Number(balls[balls.length - 1].seq) : Number(match.last_seq);
+          balls.length > 0 ? Number(balls[balls.length - 1].seq) : matchLastSeq;
       } else {
         const ballsRes = await pool.query(
           'SELECT * FROM balls WHERE match_id = $1 AND seq > 0 ORDER BY seq ASC',
@@ -193,7 +199,7 @@ async function handleConnection(ws, req) {
  * Attaches the WebSocket hub to an HTTP server at /ws.
  */
 function attachWsHub(server) {
-  wss = new WebSocketServer({ server, path: '/ws' });
+  wss = new WebSocketServer({ server, path: '/ws', perMessageDeflate: false });
 
   wss.on('connection', (ws, req) => {
     handleConnection(ws, req);
@@ -227,7 +233,11 @@ function broadcastToMatch(matchId, payload) {
     if (ws.isReplaying) {
       ws.pendingMessages.push(payload);
     } else if (ws.readyState === WebSocket.OPEN) {
-      ws.send(serialized);
+      try {
+        ws.send(serialized);
+      } catch (_) {
+        removeFromRoom(matchId, ws);
+      }
     }
   }
 }
