@@ -136,7 +136,14 @@ async function callGroq({
 
     if (!res.ok) {
       const snippet = await readErrorSnippet(res);
-      const err = new Error(`Groq HTTP ${res.status}${snippet ? `: ${snippet}` : ''}`);
+      const retryAfter = res.headers?.get?.('retry-after') || 'n/a';
+      const remReq = res.headers?.get?.('x-ratelimit-remaining-requests') || 'n/a';
+      const remTok = res.headers?.get?.('x-ratelimit-remaining-tokens') || 'n/a';
+      const err = new Error(
+        `Groq HTTP ${res.status} (retry-after=${retryAfter}, rem-req=${remReq}, rem-tok=${remTok})${
+          snippet ? `: ${snippet}` : ''
+        }`
+      );
       err.shortReason = `groq_http_${res.status}`;
       throw err;
     }
