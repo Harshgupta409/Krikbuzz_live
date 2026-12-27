@@ -49,7 +49,7 @@ Real-time T20 cricket scorecard, always-live match simulator, gapless WebSocket 
 | `POST` | `/api/matches/:id/tick` | Admin | Bowl one immediate delivery |
 | `POST` | `/api/matches/:id/reset` | Admin | Reset match, balls, predictions, and chat |
 | `GET` | `/api/matches/:id/predictions` | Public | Open over, crowd poll stats, leaderboard, user picks |
-| `POST` | `/api/matches/:id/predictions` | Public | Submit runs bucket (`0-5`, `6-10`, `11-15`, `16+`) |
+| `POST` | `/api/matches/:id/predictions` | Auth | Submit runs bucket (`0-5`, `6-10`, `11+`) |
 | `GET` | `/api/matches/:id/chat` | Public | Latest approved fan chat messages |
 | `POST` | `/api/matches/:id/chat` | Public | Rate-limited, moderated chat message |
 | `POST` | `/api/matches/:id/ask` | Public | SQL-grounded "Ask the Match" Q&A |

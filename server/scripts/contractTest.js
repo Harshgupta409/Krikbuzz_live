@@ -204,7 +204,13 @@ async function main() {
     const { res, data } = await jsonFetch(`/api/matches/${MATCH_ID}/predictions`, {
       headers: { Authorization: `Bearer ${fanToken}` },
     });
-    assert(res.status === 200 && Array.isArray(data.leaderboard) && data.stats, `GET status ${res.status}`);
+    assert(
+      res.status === 200 &&
+        Array.isArray(data.leaderboard) &&
+        data.stats &&
+        data.stats.runs.map((r) => r.choice).join(',') === '0-5,6-10,11+',
+      `GET status ${res.status} / runs buckets`
+    );
 
     const noAuth = await jsonFetch(`/api/matches/${MATCH_ID}/predictions`, {
       method: 'POST',
@@ -229,20 +235,22 @@ async function main() {
     });
     assert(badType.res.status === 400, `Expected 400 for wicket, got ${badType.res.status}`);
 
-    // Negative: invalid bucket -> 400
-    const badBucket = await jsonFetch(`/api/matches/${MATCH_ID}/predictions`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${fanToken}`,
-      },
-      body: JSON.stringify({
-        innings: data.innings,
-        over: data.openOverNum || 1,
-        bucket: '99-100',
-      }),
-    });
-    assert(badBucket.res.status === 400, `Expected 400 for invalid bucket, got ${badBucket.res.status}`);
+    // Negative: invalid & legacy buckets -> 400
+    for (const invalidBucket of ['99+', '11-15', '16+']) {
+      const badBucket = await jsonFetch(`/api/matches/${MATCH_ID}/predictions`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${fanToken}`,
+        },
+        body: JSON.stringify({
+          innings: data.innings,
+          over: data.openOverNum || 1,
+          bucket: invalidBucket,
+        }),
+      });
+      assert(badBucket.res.status === 400, `Expected 400 for ${invalidBucket}, got ${badBucket.res.status}`);
+    }
 
     if (data.openOverNum !== null) {
       const p1 = await jsonFetch(`/api/matches/${MATCH_ID}/predictions`, {
@@ -254,10 +262,10 @@ async function main() {
         body: JSON.stringify({
           innings: data.innings,
           over: data.openOverNum,
-          bucket: '6-10',
+          bucket: '11+',
         }),
       });
-      assert(p1.res.status === 201 && p1.data.prediction, `Expected 201, got ${p1.res.status}`);
+      assert(p1.res.status === 201 && p1.data.prediction, `Expected 201 for 11+, got ${p1.res.status}`);
 
       const pDup = await jsonFetch(`/api/matches/${MATCH_ID}/predictions`, {
         method: 'POST',
@@ -268,7 +276,7 @@ async function main() {
         body: JSON.stringify({
           innings: data.innings,
           over: data.openOverNum,
-          bucket: '11-15',
+          bucket: '6-10',
         }),
       });
       assert(pDup.res.status === 409, `Expected 409 on duplicate, got ${pDup.res.status}`);

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { API_BASE } from '../config';
 
-const RUNS_BUCKETS = ['0-5', '6-10', '11-15', '16+'];
+const RUNS_BUCKETS = ['0-5', '6-10', '11+'];
 
 function StatusBadge({ prediction }) {
   if (prediction.status === 'won') {
@@ -153,7 +153,7 @@ export default function PredictPanel({
           </div>
         ) : null}
 
-        <div className="mt-3 grid grid-cols-2 gap-2">
+        <div className="mt-3 grid grid-cols-3 gap-2">
           {RUNS_BUCKETS.map((choice) => {
             const st = bucketStats.get(choice) || { count: 0, pct: 0 };
             const isPicked = currentPick?.choice === choice;

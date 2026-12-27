@@ -1,7 +1,7 @@
 const { pool } = require('../db');
 const { broadcastToMatch } = require('./wsHub');
 
-const RUNS_CHOICES = ['0-5', '6-10', '11-15', '16+'];
+const RUNS_CHOICES = ['0-5', '6-10', '11+'];
 const RUNS_POINTS = 10;
 const RUNS_ADJACENT_POINTS = 3;
 
@@ -17,8 +17,7 @@ function sanitizeDisplayName(raw) {
 function getRunsBucket(runs) {
   if (runs <= 5) return '0-5';
   if (runs <= 10) return '6-10';
-  if (runs <= 15) return '11-15';
-  return '16+';
+  return '11+';
 }
 
 function getAdjacentRunsBuckets(runsBucket) {
@@ -185,7 +184,10 @@ async function getOverStats(matchId, innings, overNum) {
 
   const counts = new Map(RUNS_CHOICES.map((c) => [c, 0]));
   for (const row of res.rows) {
-    counts.set(row.choice, row.count);
+    const bucket = row.choice === '11-15' || row.choice === '16+' ? '11+' : row.choice;
+    if (counts.has(bucket)) {
+      counts.set(bucket, (counts.get(bucket) || 0) + row.count);
+    }
   }
 
   const totalVotes = RUNS_CHOICES.reduce((sum, c) => sum + (counts.get(c) || 0), 0);
@@ -263,13 +265,13 @@ async function settleOverPredictions({ match, innings, overNum }) {
     await client.query(
       `UPDATE predictions
        SET status = CASE
-             WHEN choice = $4 THEN 'won'
-             WHEN choice = ANY($8::text[]) THEN 'partial'
+             WHEN (CASE WHEN choice IN ('11-15', '16+') THEN '11+' ELSE choice END) = $4 THEN 'won'
+             WHEN (CASE WHEN choice IN ('11-15', '16+') THEN '11+' ELSE choice END) = ANY($8::text[]) THEN 'partial'
              ELSE 'lost'
            END,
            points_awarded = CASE
-             WHEN choice = $4 THEN $7
-             WHEN choice = ANY($8::text[]) THEN $9
+             WHEN (CASE WHEN choice IN ('11-15', '16+') THEN '11+' ELSE choice END) = $4 THEN $7
+             WHEN (CASE WHEN choice IN ('11-15', '16+') THEN '11+' ELSE choice END) = ANY($8::text[]) THEN $9
              ELSE 0
            END,
            actual_runs = $5,
