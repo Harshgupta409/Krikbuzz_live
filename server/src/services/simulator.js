@@ -1,6 +1,7 @@
 const { pool } = require('../db');
 const { broadcastToMatch } = require('./wsHub');
 const { enhanceBallCommentaryAsync } = require('./commentary');
+const { notifyWicket } = require('./pushService');
 
 const MAX_OVERS = 20;
 const MAX_WICKETS = 10;
@@ -469,6 +470,12 @@ async function playNextBall(matchId = 'demo', { allowPaused = false } = {}) {
     innings: committedBall.innings,
     overNum: committedBall.over_num,
   }).catch((err) => console.error('Async commentary error:', err));
+
+  if (Boolean(committedBall?.is_wicket)) {
+    notifyWicket(committedMatch, committedBall).catch((err) =>
+      console.warn('[push] dispatch failed:', err.message)
+    );
+  }
 
   if (overCompletedInfo && onOverCompleteCallback) {
     try {

@@ -26,6 +26,12 @@ import {
   saveWicketAlertsEnabled,
   showWicketNotification,
 } from './utils/wicketAlerts';
+import {
+  fetchPushConfig,
+  isWebPushSupported,
+  subscribeToWicketPush,
+  unsubscribeFromWicketPush,
+} from './utils/pushClient';
 
 const MATCH_ID = 'demo';
 const TABS = [
@@ -75,9 +81,16 @@ export default function App() {
     loadWicketAlertsEnabled()
   );
   const [alertsDeniedNote, setAlertsDeniedNote] = useState(false);
+  const [pushSupported] = useState(() => isWebPushSupported());
+  const [pushAvailable, setPushAvailable] = useState(false);
+  const [pushPublicKey, setPushPublicKey] = useState(null);
+  const [pushEnabled, setPushEnabled] = useState(false);
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushError, setPushError] = useState('');
 
   const lastSeqRef = useRef(0);
   const alertsEnabledRef = useRef(alertsEnabled);
+  const pushEnabledRef = useRef(pushEnabled);
   const lastNotifiedWicketSeqRef = useRef(0);
   const authTriggerRef = useRef(null);
   const tabRefs = useRef({});
@@ -85,6 +98,68 @@ export default function App() {
   useEffect(() => {
     alertsEnabledRef.current = alertsEnabled;
   }, [alertsEnabled]);
+
+  useEffect(() => {
+    pushEnabledRef.current = pushEnabled;
+  }, [pushEnabled]);
+
+  useEffect(() => {
+    let active = true;
+    async function initPush() {
+      if (!pushSupported) return;
+      const cfg = await fetchPushConfig(API_BASE);
+      if (!active) return;
+      setPushAvailable(cfg.enabled);
+      setPushPublicKey(cfg.publicKey);
+      if (!cfg.enabled) return;
+
+      try {
+        const reg = await navigator.serviceWorker.ready;
+        const sub = await reg.pushManager.getSubscription();
+        if (!active) return;
+        setPushEnabled(Boolean(sub) && Notification.permission === 'granted');
+      } catch {
+        // Ignore SW readiness errors in unsupported contexts
+      }
+    }
+    initPush();
+    return () => {
+      active = false;
+    };
+  }, [pushSupported]);
+
+  async function handleToggleWebPush() {
+    if (!pushSupported || !pushAvailable || pushBusy) return;
+    setPushError('');
+    setPushBusy(true);
+    try {
+      if (pushEnabled) {
+        await unsubscribeFromWicketPush(API_BASE);
+        setPushEnabled(false);
+        setAlertsDeniedNote(false);
+      } else {
+        const result = await subscribeToWicketPush(
+          API_BASE,
+          pushPublicKey,
+          MATCH_ID,
+          authToken
+        );
+        if (result.ok) {
+          setPushEnabled(true);
+          setAlertsDeniedNote(false);
+        } else if (result.reason === 'denied') {
+          setPushEnabled(false);
+          setAlertsDeniedNote(true);
+        } else if (result.error) {
+          setPushError(result.error);
+        }
+      }
+    } catch {
+      setPushError('Could not update notification settings.');
+    } finally {
+      setPushBusy(false);
+    }
+  }
 
   async function handleToggleWicketAlerts() {
     if (!isWicketAlertSupported()) return;
@@ -349,6 +424,7 @@ export default function App() {
           if (msg.ball) {
             const ballSeq = Number(msg.ball.seq) || 0;
             if (
+              !pushEnabledRef.current &&
               alertsEnabledRef.current &&
               isWicketAlertSupported() &&
               Notification.permission === 'granted' &&
@@ -510,7 +586,40 @@ export default function App() {
               {isOffline ? '● Offline' : wsConnected ? '● Live WS' : '○ Reconnecting'}
             </span>
 
-            {isWicketAlertSupported() && (() => {
+            {pushSupported && pushAvailable ? (() => {
+              const perm = getNotificationPermission();
+              const isBlocked = perm === 'denied';
+              return (
+                <button
+                  type="button"
+                  onClick={handleToggleWebPush}
+                  disabled={isBlocked || pushBusy}
+                  aria-pressed={pushEnabled}
+                  aria-label={
+                    isBlocked
+                      ? 'Wicket push alerts blocked in browser settings'
+                      : pushEnabled
+                      ? 'Disable wicket push alerts'
+                      : 'Enable wicket push alerts'
+                  }
+                  className={`min-h-[36px] shrink-0 rounded-md border px-2.5 text-xs font-medium transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400 ${
+                    isBlocked
+                      ? 'cursor-not-allowed border-slate-800 bg-slate-900 text-slate-500'
+                      : pushEnabled
+                      ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
+                      : 'border-slate-700 bg-slate-800 text-slate-200 hover:border-emerald-500/60 hover:text-white'
+                  } disabled:opacity-60`}
+                >
+                  {isBlocked
+                    ? 'Alerts Blocked'
+                    : pushBusy
+                    ? 'Saving...'
+                    : pushEnabled
+                    ? 'Alerts On'
+                    : 'Alerts Off'}
+                </button>
+              );
+            })() : isWicketAlertSupported() && (() => {
               const perm = getNotificationPermission();
               const isBlocked = perm === 'denied';
               return (
@@ -596,13 +705,13 @@ export default function App() {
         </div>
       </header>
 
-      {alertsDeniedNote && (
+      {(alertsDeniedNote || pushError) && (
         <div
           role="status"
           aria-live="polite"
           className="border-b border-amber-500/30 bg-amber-950/40 px-4 py-1.5 text-center text-xs text-amber-200"
         >
-          Notifications blocked in browser settings
+          {pushError || 'Notifications blocked in browser settings'}
         </div>
       )}
 

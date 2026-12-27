@@ -9,6 +9,7 @@ const matchRoutes = require('./routes/matches');
 const predictionRoutes = require('./routes/predictions');
 const chatRoutes = require('./routes/chat');
 const askRoutes = require('./routes/ask');
+const pushRoutes = require('./routes/push');
 const { attachWsHub, closeWsHub } = require('./services/wsHub');
 const {
   startSimulator,
@@ -63,6 +64,7 @@ app.use('/api/matches', matchRoutes);
 app.use('/api/matches', predictionRoutes);
 app.use('/api/matches', chatRoutes);
 app.use('/api/matches', askRoutes);
+app.use('/api/push', pushRoutes);
 
 const server = http.createServer(app);
 attachWsHub(server);
